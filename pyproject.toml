@@ -10,6 +10,7 @@ requires-python = ">=3.11"
 dependencies = ["langgraph>=1.0,<2", "pydantic>=2.9,<3", "vaderSentiment==3.3.2"]
 
 [project.optional-dependencies]
+bedrock = ["boto3>=1.35,<2"]
 openai = ["langchain-openai>=1.0,<2"]
 postgres = ["psycopg[binary]>=3.2,<4"]
 dev = ["pytest>=8,<10", "ruff>=0.9,<1"]

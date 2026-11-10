@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .graph import build_graph
 from .models import FeatureRow
-from .scorers import OpenAIScorer, VaderScorer
+from .scorers import BedrockScorer, OpenAIScorer, VaderScorer
 
 
 def main():
@@ -17,8 +17,10 @@ def main():
     parser.add_argument("--as-of", required=True, help="ISO-8601 cutoff including timezone")
     parser.add_argument("--window-hours", type=int, default=24)
     parser.add_argument("--symbols", nargs="+", required=True, help="EDMP symbols, e.g. SPY QQQ")
-    parser.add_argument("--scorer", choices=["vader", "openai"], default="vader")
-    parser.add_argument("--model", default="gpt-4.1-mini")
+    parser.add_argument("--scorer", choices=["vader", "openai", "bedrock"], default="vader")
+    parser.add_argument("--model", help="OpenAI model or exact Bedrock model ID/profile ARN")
+    parser.add_argument("--bedrock-model", choices=["kimi", "claude", "gpt-oss"], default="kimi")
+    parser.add_argument("--region", help="AWS region (otherwise use AWS SDK configuration)")
     args = parser.parse_args()
     if args.output.resolve() == args.evidence.resolve():
         parser.error("output and evidence paths must differ")
@@ -29,7 +31,12 @@ def main():
             json.loads(line) for line in args.input.read_text().splitlines() if line.strip()
         ]
         cutoff = datetime.fromisoformat(args.as_of.replace("Z", "+00:00"))
-        scorer = VaderScorer() if args.scorer == "vader" else OpenAIScorer(args.model)
+        if args.scorer == "bedrock":
+            scorer = BedrockScorer(args.bedrock_model, args.model, args.region)
+        elif args.scorer == "openai":
+            scorer = OpenAIScorer(args.model or "gpt-4.1-mini")
+        else:
+            scorer = VaderScorer()
         result = build_graph(scorer).invoke(
             {
                 "documents": documents,

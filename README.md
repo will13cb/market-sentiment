@@ -36,7 +36,7 @@ The pipeline reads your supplied texts; it does not scrape news.
 
 For locked dependencies with [uv](https://docs.astral.sh/uv/), use
 `uv sync --locked --extra dev --extra postgres` and prefix commands with `uv run`.
-The included `uv.lock` also covers the optional OpenAI dependencies.
+The included `uv.lock` also covers optional OpenAI and Bedrock dependencies.
 
 Default scoring uses **VADER**, a reproducible generic text-tone baseline. It is
 not a finance-trained model and gives the same text score to each supplied symbol.
@@ -54,6 +54,40 @@ the batch; they do not become neutral observations. Calls are sequential, one
 per eligible document/symbol pair. This minimal version has no response cache;
 reruns can incur charges and LLM outputs can vary. Pin a model snapshot for
 experiments. The OpenAI path requires credentials and is not live-API tested here.
+
+## AWS Bedrock
+
+Kimi is the default Bedrock model; Claude and GPT-OSS are selectable. Install
+`pip install -e '.[bedrock]'` and configure AWS credentials through your environment's
+identity, profile, or role. Never commit keys. Set these non-secret configuration values:
+
+```bash
+export AWS_REGION=your-aws-region
+export BEDROCK_KIMI_MODEL_ID=your-exact-kimi-model-id-or-inference-profile-arn
+export BEDROCK_CLAUDE_MODEL_ID=your-exact-claude-model-id-or-inference-profile-arn
+export BEDROCK_GPT_OSS_MODEL_ID=your-exact-gpt-oss-model-id-or-inference-profile-arn
+
+# Kimi is selected by default with --scorer bedrock.
+market-sentiment --scorer bedrock --input examples/documents.jsonl \
+  --symbols SPY QQQ --as-of 2026-11-09T21:00:00Z
+
+# Select --bedrock-model claude or --bedrock-model gpt-oss for alternatives.
+```
+
+Only the selected model's variable is required. `--model` overrides its exact
+ID/ARN and `--region` overrides SDK region configuration. No marketing name is
+assumed to be a valid model ID. Confirm the chosen model/profile supports the
+Bedrock **Converse** API in your region, with `bedrock:InvokeModel` permission.
+
+All models use the same financial sentiment prompt and validated score contract.
+Incomplete, filtered, malformed, or failed responses abort scoring; there is no
+automatic fallback. The scorer metadata records the exact ID/profile ARN and
+prompt version. Use different output/evidence paths for model comparisons and
+pin the corresponding scorer in the EDMP training view.
+
+The general CLI default remains VADER for the no-key demo. Bedrock defaults to
+Kimi. Tests stub Bedrock responses; live compatibility and permissions still
+need AWS credentials, a region, and exact model identifiers.
 
 ## Input contract
 
