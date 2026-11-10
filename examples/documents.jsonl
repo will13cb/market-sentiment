@@ -1,0 +1,3 @@
+{"document_id":"demo-1","text":"Strong profits and excellent growth boost investor confidence.","source":"synthetic-demo","published_at":"2026-11-09T15:00:00Z","observed_at":"2026-11-09T15:01:00Z","symbols":["SPY","QQQ"],"event_ids":["demo-earnings"]}
+{"document_id":"demo-2","text":"Investors fear severe losses and a terrible economic decline.","source":"synthetic-demo","published_at":"2026-11-09T18:00:00Z","observed_at":"2026-11-09T18:01:00Z","symbols":["SPY"],"event_ids":["demo-macro"]}
+{"document_id":"demo-late","text":"Excellent news released after the cutoff.","source":"synthetic-demo","published_at":"2026-11-09T22:00:00Z","observed_at":"2026-11-09T22:01:00Z","symbols":["SPY"]}
