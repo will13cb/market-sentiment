@@ -148,9 +148,9 @@ def test_cli_exports_features_and_traceable_evidence(tmp_path):
             "--as-of",
             CUTOFF.isoformat(),
             "--symbols",
-            "SPY",
-            "QQQ",
-            "TLT",
+            "AAPL",
+            "MSFT",
+            "NVDA",
         ],
         check=True,
         capture_output=True,
@@ -158,8 +158,9 @@ def test_cli_exports_features_and_traceable_evidence(tmp_path):
     )
     with csv_path.open() as handle:
         rows = {row["symbol"]: row for row in csv.DictReader(handle)}
-    assert rows["SPY"]["sentiment_document_count"] == "2"
-    assert rows["TLT"]["sentiment_mean"] == ""
+    assert rows["AAPL"]["sentiment_document_count"] == "2"
+    assert rows["MSFT"]["sentiment_document_count"] == "1"
+    assert rows["NVDA"]["sentiment_mean"] == ""
     evidence = [json.loads(line) for line in evidence_path.read_text().splitlines()]
     assert len(evidence) == 3
     assert {row["document"]["document_id"] for row in evidence} == {"demo-1", "demo-2"}

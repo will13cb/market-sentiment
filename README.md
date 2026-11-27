@@ -1,5 +1,9 @@
 # Market sentiment → EDMP features
 
+Current scope: **individual US stocks**. See [docs/](docs/README.md) for the kinds of
+sentiment input ([docs/inputs.md](docs/inputs.md)) and where to get them
+([docs/data-sources.md](docs/data-sources.md)).
+
 A small Python **LangGraph** pipeline that scores timestamped text and exports
 per-asset sentiment features. It plugs into
 [EDMP Engine](https://github.com/will13cb/edmp_engine)'s PostgreSQL warehouse.
@@ -25,12 +29,12 @@ source .venv/bin/activate
 pip install -e '.[dev]'
 market-sentiment \
   --input examples/documents.jsonl \
-  --symbols SPY QQQ TLT \
+  --symbols AAPL MSFT NVDA \
   --as-of 2026-11-09T21:00:00Z
 ```
 
 This synthetic example writes `data/features.csv` and `data/evidence.jsonl`.
-SPY has two scored documents, QQQ one, and TLT no coverage. A third document,
+AAPL has two scored documents, MSFT one, and NVDA no coverage. A third document,
 published after the cutoff, is excluded. No API key or live data feed is needed.
 The pipeline reads your supplied texts; it does not scrape news.
 
@@ -45,7 +49,7 @@ For asset-specific financial sentiment, install the optional OpenAI integration:
 ```bash
 pip install -e '.[openai]'
 # Set OPENAI_API_KEY in your environment; never commit it.
-market-sentiment --input examples/documents.jsonl --symbols SPY QQQ \
+market-sentiment --input examples/documents.jsonl --symbols AAPL MSFT \
   --as-of 2026-11-09T21:00:00Z --scorer openai --model gpt-4.1-mini
 ```
 
@@ -69,7 +73,7 @@ export BEDROCK_GPT_OSS_MODEL_ID=your-exact-gpt-oss-model-id-or-inference-profile
 
 # Kimi is selected by default with --scorer bedrock.
 market-sentiment --scorer bedrock --input examples/documents.jsonl \
-  --symbols SPY QQQ --as-of 2026-11-09T21:00:00Z
+  --symbols AAPL MSFT --as-of 2026-11-09T21:00:00Z
 
 # Select --bedrock-model claude or --bedrock-model gpt-oss for alternatives.
 ```
@@ -94,7 +98,7 @@ need AWS credentials, a region, and exact model identifiers.
 One JSON object per line:
 
 ```json
-{"document_id":"feed:123","text":"Strong earnings lifted confidence.","source":"my-feed","published_at":"2026-11-09T15:00:00Z","observed_at":"2026-11-09T15:01:00Z","symbols":["SPY"],"event_ids":["my-event:42"],"url":"https://example.com/story"}
+{"document_id":"feed:123","text":"Strong earnings lifted confidence.","source":"my-feed","published_at":"2026-11-09T15:00:00Z","observed_at":"2026-11-09T15:01:00Z","symbols":["AAPL"],"event_ids":["my-event:42"],"url":"https://example.com/story"}
 ```
 
 `document_id`, `text`, `source`, both timestamps, and nonempty `symbols` are
