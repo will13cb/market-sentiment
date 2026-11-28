@@ -119,6 +119,24 @@ ingestion on purpose: deciding what a document is about is an agent's job (the r
 specialist), and the share of such documents is itself a measure of how noisy the vendor's
 tagging is. First corpus: 168 of 299 articles with full text, 131 headline + summary.
 
+**Summary-only articles: kept, not re-ingested.** In the first corpus (2026-11-28), 131 of
+299 articles (44%) could only be stored as headline + Finnhub summary:
+
+| Publisher | Summary only | Why |
+| --- | --- | --- |
+| Benzinga | 50 of 50 | Mostly one-line items ("Maintains Overweight, raises price target"); the summary is often the whole story |
+| Seeking Alpha | 25 of 25 | Paywalled. Getting around the paywall isn't legitimate. |
+| Yahoo | 43 of 198 | Pages that load their text with scripts or show a consent screen |
+| CNBC, Chartmill, Finnhub | 13 | Similar |
+
+Re-running the collector wouldn't change this: it skips articles already collected, and the
+same pages would fail the same way. For the proof of concept, headline + summary still
+carries the event, the direction and often the numbers. Every such document is marked
+`text_kind: "summary"`, so results can be reported with and without them, and the 44% rate
+is itself a finding about free news data. If more full text is wanted later, the realistic
+gain is the 43 Yahoo pages (a browser-based fetch and a retry mode for just those
+articles), decided after the first scored run shows whether summaries hurt the labels.
+
 ### Earnings-call transcripts (`transcripts`)
 
 - `config/transcripts.txt` lists about 20 pages (`TICKER URL [YYYY-MM-DD]`). Each is
