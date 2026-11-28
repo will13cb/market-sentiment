@@ -129,15 +129,19 @@ def parse_json_object(text: str) -> str:
 
 
 def check_grouping(
-    groups: list[list[str]], ids: list[str], together: list[tuple[str, str]]
+    groups: list[list[str]], ids: list[str], together: list[tuple[str, str]],
+    allow_missing: bool = False,
 ) -> None:
-    """Every id exactly once, no unknown ids, and known pairs in the same group."""
+    """No unknown or repeated ids, no empty groups, known pairs in the same group, and every
+    id present (unless `allow_missing`: omissions are then repaired as single stories)."""
     seen = [doc_id for group in groups for doc_id in group]
-    if sorted(seen) != sorted(ids) or any(not group for group in groups):
+    if len(seen) != len(set(seen)) or set(seen) - set(ids) or any(not g for g in groups):
+        raise ValueError("grouping must list every document id exactly once")
+    if not allow_missing and set(seen) != set(ids):
         raise ValueError("grouping must list every document id exactly once")
     where = {doc_id: i for i, group in enumerate(groups) for doc_id in group}
     for a, b in together:
-        if where[a] != where[b]:
+        if a in where and b in where and where[a] != where[b]:
             raise ValueError(f"known same-story pair split: {a}, {b}")
 
 
@@ -205,7 +209,8 @@ class BedrockAgentModel:
         )
 
         def check(result):
-            check_grouping(result.stories, [d.document_id for d in documents], together)
+            check_grouping(result.stories, [d.document_id for d in documents], together,
+                           allow_missing=True)
 
         return self._json("group", prompt, StoryGrouping, check, sample)
 
@@ -356,16 +361,24 @@ class SampledModel:
         return Labelled(type(best).model_validate(best.model_dump() | majority), agreement)
 
     def group_both(self, symbol, documents, together):
-        """(forward grouping, backward grouping, order check), each a majority of samples."""
-        from .analytics import normalise_grouping  # analytics doesn't import llm
+        """(forward grouping, backward grouping, order check, repaired), each grouping a
+        majority of samples. `repaired` is True if any answer left ids out (added back as
+        single-document stories)."""
+        from .analytics import normalise_grouping, repair_grouping  # no import cycle
 
         ordered = sorted(documents, key=lambda d: d.document_id)
+        ids = [d.document_id for d in ordered]
+        repaired = False
 
         def ask(docs):
-            answers = [
-                normalise_grouping(self.base.group(symbol, docs, together, sample=i).stories)
-                for i in range(self.samples)
-            ]
+            nonlocal repaired
+            answers = []
+            for i in range(self.samples):
+                groups, fixed = repair_grouping(
+                    normalise_grouping(self.base.group(symbol, docs, together, sample=i).stories),
+                    ids)
+                repaired |= fixed
+                answers.append(groups)
             winner, _, unanimous = _majority(answers, key=json.dumps)
             return winner, unanimous
 
@@ -373,7 +386,7 @@ class SampledModel:
         backward, backward_u = ask(list(reversed(ordered)))
         check = classify_order(json.dumps(forward), json.dumps(backward), forward_u, backward_u,
                                self.samples)
-        return forward, backward, check
+        return forward, backward, check, repaired
 
     def relate_both(self, symbol, earlier, later):
         """(relation, order check); the relation is "uncertain" unless the orders agree."""

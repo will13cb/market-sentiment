@@ -133,6 +133,38 @@ def grouping_blocks(
     return blocks
 
 
+def collapse_units(documents, pairs: list[tuple[str, str]]):
+    """Documents known to be one story (hard links) become one unit for the grouping agent.
+
+    Returns (units, members): one representative document per unit, its text prefixed with
+    how many linked documents it stands for, and unit id -> member ids. The agent then sorts
+    units, not 11 near-identical call sections, which is cheaper and more stable.
+    """
+    by_id = {d.document_id: d for d in documents}
+    units, members = [], {}
+    for component in _components(sorted(by_id), pairs):
+        rep = by_id[component[0]]
+        members[rep.document_id] = component
+        if len(component) > 1:
+            note = (f"[Stands for {len(component)} documents known to be the same story, "
+                    f"e.g. sections of one filing or call.]\n")
+            rep = rep.model_copy(update={"text": note + rep.text})
+        units.append(rep)
+    return units, members
+
+
+def expand_units(groups: list[list[str]], members: dict[str, list[str]]) -> list[list[str]]:
+    return normalise_grouping([[m for unit in g for m in members[unit]] for g in groups])
+
+
+def repair_grouping(groups: list[list[str]], ids: list[str]) -> tuple[list[list[str]], bool]:
+    """Add ids the agent left out as single-document stories. Unknown or repeated ids still
+    fail the check; a mere omission shouldn't throw away a whole grouping."""
+    seen = {i for g in groups for i in g}
+    missing = [i for i in ids if i not in seen]
+    return normalise_grouping([*groups, *[[i] for i in missing]]), bool(missing)
+
+
 def intersect_groupings(first: list[list[str]], second: list[list[str]]) -> list[list[str]]:
     """Documents stay together only where both groupings put them together."""
     where = {doc_id: i for i, group in enumerate(second) for doc_id in group}

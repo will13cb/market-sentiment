@@ -7,7 +7,7 @@ import pytest
 
 from market_sentiment.llm import SampledModel, StubAgentModel, classify_order
 from market_sentiment.models import Document
-from market_sentiment.schemas import FEATURE_MODELS, Reading, RelationLabel
+from market_sentiment.schemas import FEATURE_MODELS, Reading, RelationLabel, StoryGrouping
 
 from .conftest import DAY1, ROOT, doc
 from .test_graph_and_analytics import OrderSensitive, run
@@ -132,3 +132,40 @@ def test_cli_writes_quarantine_and_respects_samples(tmp_path):
     assert (day / "quarantine.jsonl").exists()
     assert '"model":"stub-heuristic-1:samples-2"' in (day / "snapshots.jsonl").read_text()
 
+
+
+def test_hard_linked_documents_are_one_unit_and_omissions_are_repaired():
+    from market_sentiment import build_graph
+    from market_sentiment.analytics import collapse_units, expand_units, repair_grouping
+    from market_sentiment.models import Document
+
+    from .conftest import doc
+
+    call = [Document.model_validate(doc(f"fool:AAPL:d:prepared-{i}", event_ids=["call:x"]))
+            for i in range(3)]
+    other = Document.model_validate(doc("n1"))
+    pairs = [(call[0].document_id, call[1].document_id),
+             (call[1].document_id, call[2].document_id)]
+    units, members = collapse_units([*call, other], pairs)
+    assert len(units) == 2 and len(members[call[0].document_id]) == 3
+    assert units[0].text.startswith("[Stands for 3 documents")
+    assert expand_units([[call[0].document_id], ["n1"]], members) == [
+        [d.document_id for d in call], ["n1"]]
+    assert repair_grouping([["a"]], ["a", "b"]) == ([["a"], ["b"]], True)
+
+    class Omits:  # a grouping agent that forgets one unit
+        name = "omits"
+
+        def __getattr__(self, attr):
+            return getattr(StubAgentModel(), attr)
+
+        def group(self, symbol, documents, together, sample=0):
+            return StoryGrouping(stories=[[documents[0].document_id]])
+
+    texts = [doc(f"n{i}", text=f"Apple story number {i} with revenue growth.") for i in range(3)]
+    result = build_graph(Omits()).invoke({
+        "documents": texts, "events": [], "as_of": DAY1, "window_hours": 24,
+        "symbols": ["AAPL"], "history": []})
+    [grouping] = [g for g in result["groupings"] if g.method == "llm_both_orders"]
+    assert grouping.repaired and grouping.units == 3 and not result["quarantined"]
+    assert sorted(i for g in grouping.final for i in g) == ["n0", "n1", "n2"]

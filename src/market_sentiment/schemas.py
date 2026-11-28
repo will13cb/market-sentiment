@@ -271,6 +271,10 @@ class GroupingDecision(_Strict):
     # where both orders put them together. A failed grouping keeps every document apart.
     stable: bool | None
     order_check: OrderCheck | None = None
+    # Units the agent actually sorted (hard-linked documents collapsed into one), and
+    # whether an answer that left ids out was repaired with single-document stories.
+    units: int | None = None
+    repaired: bool = False
     final: list[list[str]]
 
 

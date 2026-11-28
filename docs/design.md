@@ -187,12 +187,18 @@ computed under the same rules, prompts, model and window.
 **Story grouping: the grouping agent decides**
 ([ADR 0012](decisions/0012-grouping-agent-and-integrity-specialist.md)). For each stock:
 
-1. **Code supplies the facts.** Documents that share an event ID or have identical text
-   are passed to the agent as known same-story pairs it must keep together.
-2. **The grouping agent** sees all of the stock's scored documents in the window and sorts
-   them into stories. A document that touches several stories goes with the one it is
-   mainly about. It is asked in two opposite document orders, `--samples` times each. Its answer is
-   checked: every document exactly once, known pairs together.
+1. **Code supplies the facts, and collapses them.** Documents that share an event ID or
+   have identical text are one story by definition, so they become **one unit** before the
+   agent sees them (the earliest stands for the rest, marked with how many it represents).
+   An earnings call's 11 sections plus its press release are one unit, not 12 documents.
+   That halves the work in an earnings week and removes the main cause of failed and
+   order-unstable groupings (audit finding, run 6).
+2. **The grouping agent** sorts the stock's units into stories. A document that touches
+   several stories goes with the one it is mainly about. It is asked in two opposite
+   orders, `--samples` times each. Its answer is checked: no unknown or repeated ids, no
+   empty group. **An id it leaves out is added back as a single-document story**
+   (`repaired: true` in `groupings.jsonl`) instead of failing the whole grouping. Code
+   then expands units back to their documents.
 3. **Code merges the two answers.** If they match, that is the grouping. If not, documents
    stay together only where both answers put them together (`stable: false`).
 4. **Cost guard only:** above `GROUP_MAX_DOCUMENTS` (25) documents per stock, documents are

@@ -273,8 +273,16 @@ def build_graph(base_model: AgentModel, samples: int = 1, strict: bool = False):
     def group_stories(payload: dict):
         symbol, documents, together = payload["symbol"], payload["documents"], payload["together"]
         ids = sorted(d.document_id for d in documents)
+        # Known same-story documents are one unit: the agent sorts units, code expands them.
+        units, members = analytics.collapse_units(documents, together)
         try:
-            forward, backward, check = model.group_both(symbol, documents, together)
+            if len(units) == 1:
+                forward = backward = [[units[0].document_id]]
+                check, repaired = "stable", False
+            else:
+                forward, backward, check, repaired = model.group_both(symbol, units, [])
+            forward = analytics.expand_units(forward, members)
+            backward = analytics.expand_units(backward, members)
         except ValueError as exc:
             if strict:
                 raise
@@ -301,6 +309,8 @@ def build_graph(base_model: AgentModel, samples: int = 1, strict: bool = False):
                     backward=backward,
                     stable=stable,
                     order_check=check,
+                    units=len(units),
+                    repaired=repaired,
                     final=forward if stable else analytics.intersect_groupings(forward, backward),
                 )
             ]
