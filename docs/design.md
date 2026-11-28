@@ -10,7 +10,8 @@ Last updated: 2026-11-28 · prompts `agents-v3` · rules `rules-4` · snapshot s
 ## 1. Purpose and scope
 
 Measure **market sentiment for individual US stocks** from timestamped text (news,
-company filings, Reddit-style posts). The output is a per-stock **snapshot of many
+company filings, Reddit-style posts; Fed text and earnings-call transcripts are collected,
+and their subgraphs are next). The output is a per-stock **snapshot of many
 features** at a cutoff time, for later use as model inputs in EDMP. The output is not a
 single tone score.
 
@@ -18,8 +19,8 @@ In scope: measuring what texts say, linking them into stories, comparing facts w
 perception, tracking change over time and estimating how much of the picture the
 analysed texts cover.
 
-Out of scope for now: fetching data (texts are supplied), ETFs and macro
-([later-etfs-and-macro.md](later-etfs-and-macro.md)), deciding how much each feature
+Out of scope for the scoring pipeline: fetching data (collectors are separate commands,
+section 9), ETFs and broad macro ([later-etfs-and-macro.md](later-etfs-and-macro.md)), deciding how much each feature
 predicts returns ([weighing.md](weighing.md)), and loading into EDMP
 ([ADR 0006](decisions/0006-defer-edmp-integration.md)).
 
@@ -265,28 +266,14 @@ archive. It is standard library only, with no LLM calls and no cost.
 - **SEC rules:** at most 10 requests per second, and a `SEC_USER_AGENT` naming the requester
   and a contact email (a repository variable, never committed).
 
-**The proof-of-concept corpus** ([ADR 0016](decisions/0016-replay-data-and-storage-split.md),
-[data-provenance.md](data-provenance.md)) adds four collectors, each run on its own
-(`market-sentiment-collect windows|fed|news|transcripts|forum`), never inside scoring:
-
-- **Windows:** the last 2 earnings 8-Ks per stock (−2/+5 days; the latest Item 2.02 per
-  quarter, across all of a company's CIKs) and the last 4 FOMC meetings (−1/+2 days), in
-  `windows.json`; every collector reads the same windows.
-- **Fed:** statement, press-conference PDF and minutes per meeting (symbol `FED`).
-- **News:** Finnhub company news per stock and window, full article text via trafilatura,
-  headline + summary (`text_kind: summary`) when the page can't be read.
-- **Transcripts:** a short list of pages fetched once, or pasted files; only the call text
-  is kept (no site summary), split into prepared remarks and Q&A sections.
-- **Corrections:** a bad S3 run is retired with an append-only marker, never deleted;
-  pull and deduplication skip it.
-- **Forum (optional):** Reddit posts via Arctic Shift.
-- **Storage split:** public-domain text (SEC, Fed) on the `archive` branch; licensed text
-  in the private S3 bucket `amzn-s3-ns-bucket7`, one immutable object per run
-  (`If-None-Match: *`). `market-sentiment-archive pull` brings both into `data/archive/`.
-- **Replay:** text fetched now for past windows is `collection: "replay"`, with
-  `observed_at = published_at`.
-- **Not yet scored:** `fed` and `transcript` documents are stored but skipped by the router
-  until their subgraphs are built (next step in the [roadmap](roadmap.md)).
+**The proof-of-concept corpus** adds four more collectors (Fed, Finnhub news, transcripts,
+Reddit), derived windows, a private S3 archive for licensed text, replay timestamps and
+run retirement. Each source runs on its own, never inside scoring. What each one fetches,
+where it is stored and how its timestamps are set is in
+**[data-provenance.md](data-provenance.md)**; the policy is
+[ADR 0016](decisions/0016-replay-data-and-storage-split.md). `fed` and `transcript`
+documents are stored but skipped by the router until their subgraphs exist
+([roadmap, P2](roadmap.md#proof-of-concept-stage-now)).
 
 ## 10. Testing
 
@@ -297,7 +284,9 @@ archive. It is standard library only, with no LLM calls and no cost.
   the EDGAR collector (recorded synthetic fixtures, no network) and the evaluation scripts.
 - `scripts/check_docs.py` (CI and a Claude Code hook) fails when the docs no longer match
   the code: CLI flags, input fields, snapshot fields, rule names, graph nodes.
-- Live runs are manual (they cost money) and use the synthetic set in `examples/`.
+- The collectors (windows, Fed, news, transcripts, forum, S3 storage, retirement) are tested
+  against synthetic pages shaped like the real ones and a fake S3 that refuses overwrites.
+- Live runs are manual (they cost money). So far they used the synthetic set in `examples/`.
 
 ## 11. Known limitations and open questions
 
@@ -315,7 +304,11 @@ archive. It is standard library only, with no LLM calls and no cost.
 - Capture–recapture independence is violated by design (social posts react to news).
 - Injection detection is a pattern list: it catches the obvious cases, not adversarial ones.
 - `magnitude` relies on the model following a size rubric. Check it against hand labels.
-- Real data covers SEC 8-K filings only. News and social sources, EDMP loading and the
-  weighing harness are not built yet.
+- The real corpus (SEC, Fed, news, transcripts) is replay data: it demonstrates the system
+  but isn't backtest evidence. It isn't scored yet, and the Fed and transcript subgraphs,
+  EDMP loading and the weighing harness are not built yet.
+- Finnhub tags every ticker a story mentions, so roundups and peer stories reach a stock;
+  the relevance agent has to sort them out.
+- About 44% of news articles couldn't be extracted and are headline + summary only.
 - The collector maps tickers to CIKs from a fixed config, which is fine for 10 large caps but
   not point-in-time for a changing universe.

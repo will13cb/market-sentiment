@@ -44,33 +44,11 @@ Then pull again and check: transcripts should have `prepared-*` and `qa-*` secti
 
 ## Next work, in order
 
-1. **Phase D: new subgraphs.** Today `fed` and `transcript` documents are stored but
-   skipped by the router (`dispatch_sources` in `graph.py`, which checks
-   `SOURCE_FEATURES` in `schemas.py`).
-   - **Fed:** specialists `policy_stance` (hawkish, dovish, neutral, mixed; magnitude;
-     quote), `policy_focus` (inflation, labor, growth, financial_conditions,
-     balance_sheet, other) and `guidance` (easing, holding, tightening, unclear;
-     certainty). Output a `MacroSnapshot` for symbol `FED` to `macro_snapshots.jsonl`.
-   - **Transcript:** `event`, `fact`, `relevance`, plus `management` (tone confident,
-     cautious or defensive; guidance raised, maintained, lowered or none) for prepared
-     sections, and `qa_pressure` (analyst skepticism low, medium or high; contested
-     topic) for Q&A sections.
-   - **New snapshot fields:** `management_tone_counts`, `qa_pressure_mean`,
-     `retail_news_gap` (forum tone minus news tone). Prepared remarks count as factual.
-     `EXPECTED_SOURCES["earnings"]` gains `transcript`.
-   - **Relevance labels:** add `peer` and `roundup`. Finnhub tags every mentioned ticker,
-     so market wraps and competitor stories come in. Report their share as a finding.
-   - Bump to agents-v4, rules-5 and snapshot schema agents-4; ADR 0018; stub-model tests.
-2. **One-window live run** (AAPL's latest earnings plus the Oct 28 FOMC, about $0.50),
-   check the outputs, then the full corpus under $25.
-3. **Phase E: EDMP.** Read the real schema in `will13cb/edmp_engine` first. Write
-   `sql/001_agent_snapshots.sql` (`analytics.agent_sentiment_snapshots` and
-   `macro_sentiment_snapshots`, keyed by asset, as_of, model, rules and prompt version,
-   with jsonb for the full snapshot) and an opt-in training view at a 16:00 ET cutoff.
-   Build the loader `market-sentiment-load-edmp` (psycopg, a `postgres` extra; upserts
-   that fail on unknown symbols), with a Postgres service in CI. ADR 0017.
-4. **`docs/poc-report.md`:** corpus counts, agreement, order checks, quarantines, example
-   divergences, Fed stance across 4 meetings, cost.
+Follow [docs/roadmap.md, "Proof-of-concept stage"](docs/roadmap.md#proof-of-concept-stage-now):
+P2 (the Fed and transcript subgraphs, with `peer`/`roundup` relevance labels, specified
+there), P3 (a one-window live run, then the full corpus), P4 (EDMP: read the real schema
+in `will13cb/edmp_engine` first), P5 (`docs/poc-report.md`). The roadmap is the source of
+truth; this note only says where things stand.
 
 ## Files involved
 

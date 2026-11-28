@@ -10,13 +10,13 @@ assumption. ETFs, rates and macro come later; see
 | Page | What it covers |
 | --- | --- |
 | [design.md](design.md) | **Start here.** The living design document: principles, architecture, what the agents measure, deterministic rules, coverage, snapshot fields, cost, testing, limitations |
-| [roadmap.md](roadmap.md) | **What's next:** the phased plan (label reliability, honest data collection, volume, EDMP, weighing) and the decisions needed |
+| [roadmap.md](roadmap.md) | **What's next:** the proof-of-concept steps (Fed and transcript subgraphs, first real-text run, EDMP, write-up), then the longer phases (label reliability, volume, EDMP, weighing) |
 | [decisions/](decisions/README.md) | Architecture Decision Records: why each design choice was made |
 | [orchestration.md](orchestration.md) | The LangGraph graph as compiled: subgraphs, fan-out, and what each node reads, writes and fails on |
 | [project-parts.md](project-parts.md) | The project's parts, what is built or planned, and how the confabulation research relates |
 | [inputs.md](inputs.md) | The kinds of input that carry stock sentiment, what each one means, how it maps onto the document fields, and the timing traps |
 | [data-provenance.md](data-provenance.md) | **Where this project's data comes from:** the five sources, how each is fetched, where it is stored (public archive branch or private S3), and live vs replay timestamps |
-| [data-sources.md](data-sources.md) | Where to get each input: free and paid sources, timestamp quality, history depth, licensing |
+| [data-sources.md](data-sources.md) | The landscape of possible sources (free and paid, timestamp quality, history, licensing); what is actually used is in data-provenance.md |
 | [weighing.md](weighing.md) | Plan (not built): who weighs news importance, the nested tuning loop with a quant model, lockbox and trial log, and what to measure (IC, costs, stability) |
 | [later-etfs-and-macro.md](later-etfs-and-macro.md) | Plan (not built): ETF sentiment from constituents and clusters, macro sentiment, and the point-in-time traps |
 

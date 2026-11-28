@@ -20,7 +20,7 @@ For stocks:
 | `text` | The words that get scored | Headline plus body when licensing allows. A headline alone is short but often most of the signal. For long filings, use the relevant section (see 2.2). |
 | `source` | Who published it | Keep it fine-grained (`sec-8k`, `benzinga`, `company-pr`, `reddit`), so features can later be split by source. |
 | `published_at` | When the source says it was published | Taken from the source and timezone-aware. |
-| `observed_at` | When **you** first had the text | Your ingestion time. It is often later than `published_at`, and it is the honest answer to "could I have traded on this?" Never back-fill it with `published_at` for historical data unless the vendor gives a real first-seen time. |
+| `observed_at` | When **you** first had the text | Your ingestion time. It is often later than `published_at`, and it is the honest answer to "could I have traded on this?" Never back-fill it silently with `published_at` for historical data. The one exception is replay data, marked `collection: "replay"` ([ADR 0016](decisions/0016-replay-data-and-storage-split.md)). |
 | `symbols` | Which stocks the text is about | Only companies the text is *about*, not every ticker mentioned in passing (see section 3). |
 | `event_ids` | Optional links to structured events | For example `earnings:AAPL:2026Q4` or an EDGAR accession, so later steps can group a press release, its 8-K and the news coverage. |
 | `url` | Optional link back to the original | For audit only. Not scored. |
@@ -86,8 +86,9 @@ The prepared remarks and the analyst Q&A after results.
 - **Sentiment meaning:** management's tone and confidence, and the questions analysts
   push on. The Q&A is less scripted than the release and often more informative.
 - **Timing:** the call happens live, but transcripts appear minutes to hours later.
-  `observed_at` must be when *you* got the transcript, not the call start time.
-  Long documents, so score segments.
+  Collected live, `observed_at` must be when *you* got the transcript, not the call start
+  time. This project's transcripts are replay data, fetched later and marked as such.
+  Long documents, so score segments (prepared remarks and Q&A are split into sections).
 
 ### 2.5 Analyst research and rating changes
 
@@ -157,7 +158,7 @@ this text scorer:
 
 1. **Two timestamps, never invented.** `observed_at` records when you first saw the
    text. Backtests on re-downloaded history are research replays (see the README's
-   time section).
+   time section), and such documents are marked `collection: "replay"`.
 2. **One document, one stock, one set of labels.** Agents are stateless: each call sees
    one text and one symbol and returns closed labels plus a checked quote. They store no
    rationale and never see earlier outputs. This is a **precaution, not an established result**: saved model

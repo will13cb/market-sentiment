@@ -6,13 +6,19 @@ cutoff time, a snapshot of many features: what happened, how factual it is, crow
 emotion, fact vs perception, change over time, and how much of the picture the analysed
 stories cover.
 
-Current scope: **individual US stocks**. The data and features are destined for
-[EDMP Engine](https://github.com/will13cb/edmp_engine) (integration deferred, see
-[ADR 0006](docs/decisions/0006-defer-edmp-integration.md)).
+Current scope: **individual US stocks**, and a **proof of concept** on a small real corpus
+(10 large caps, 2 earnings seasons, 4 FOMC meetings) that shows the agent system end to
+end. It is not an alpha claim. Separate collectors ingest SEC filings, Fed text, news,
+earnings-call transcripts and Reddit ([docs/data-provenance.md](docs/data-provenance.md)).
+The features are destined for [EDMP Engine](https://github.com/will13cb/edmp_engine): a PoC
+connection is planned ([roadmap](docs/roadmap.md#proof-of-concept-stage-now)); production
+integration waits for validated features ([ADR 0006](docs/decisions/0006-defer-edmp-integration.md)).
 
 - **Design:** [docs/design.md](docs/design.md), the living design document, with
   [decision records](docs/decisions/README.md)
 - **Graph diagrams:** [docs/orchestration.md](docs/orchestration.md)
+- **Where the data comes from:** [docs/data-provenance.md](docs/data-provenance.md)
+- **What's next:** [docs/roadmap.md](docs/roadmap.md)
 - **All docs:** [docs/README.md](docs/README.md)
 
 ```mermaid
@@ -205,6 +211,8 @@ self-agreement, story grouping and order checks.
 A document is available at `max(published_at, observed_at)` and counts only inside
 `(as_of - window_hours, as_of]`. Old stories discovered today become available today.
 Preserve real first-seen times when ingesting; don't invent historical observation times.
+Text fetched later for a past window has none, so it is marked `collection: "replay"` with
+`observed_at = published_at`, and snapshots report `replay_share`.
 Change over time reads only snapshots strictly before the cutoff, computed with the same
 model, rules, prompts and window.
 

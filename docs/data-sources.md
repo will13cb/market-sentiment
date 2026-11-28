@@ -1,7 +1,8 @@
 # Data sources for stock sentiment
 
-Where to get each kind of input described in [inputs.md](inputs.md). Prices, rate limits
-and terms change often. Figures here were checked in November 2026. **Confirm current
+The landscape: where each kind of input described in [inputs.md](inputs.md) can come
+from. **What this project actually uses, and how, is in
+[data-provenance.md](data-provenance.md).** Prices, rate limits and terms change often. Figures here were checked in November 2026. **Confirm current
 terms with the provider before you depend on a source**, especially for commercial use
 or for storing and redistributing text.
 
@@ -19,12 +20,12 @@ or for storing and redistributing text.
 ## Recommended starting stack
 
 1. **SEC EDGAR filings** (8-K first): free, official, precise acceptance timestamps,
-   permanent company IDs (CIK). The cleanest place to start.
+   permanent company IDs (CIK). The cleanest place to start. *Used.*
 2. **Company press releases** via wire services: the same events as the 8-K, usually a
-   little earlier and in readable prose.
-3. **One news API** for breadth (for example Alpaca/Benzinga or Massive).
+   little earlier and in readable prose. *Covered through the 8-K's EX-99 exhibit.*
+3. **One news API** for breadth. *Used: Finnhub (free tier).*
 4. **Social media later**, once the pipeline is validated on cleaner sources. It is the
-   noisiest input and has the most restrictive terms.
+   noisiest input and has the most restrictive terms. *Optional: an Arctic Shift slice.*
 
 ## Official and free
 
@@ -40,13 +41,10 @@ or for storing and redistributing text.
 - **Rules:** at most **10 requests per second** across all your machines, and automated
   clients must send a **User-Agent header naming the organisation and a contact
   email**. Use a project-specific address, not a personal one in shared code.
-- **Implemented** as `market-sentiment-collect edgar` (8-K and 8-K/A only, for now):
-  - It reads `data.sec.gov/submissions/CIK##########.json` for each company, then each new
-    filing's index page `…/<accession>-index.htm`, which gives the official "Accepted"
-    time (Eastern) and the document types used to find `EX-99` press-release exhibits.
-  - It doesn't use the submissions JSON's `acceptanceDateTime` for timestamps, because its
-    timezone labelling is ambiguous; the value is kept in provenance for comparison.
-  - See [design.md, section 9](design.md#9-real-data-collection).
+- **Used** (8-K and 8-K/A): see [data-provenance.md](data-provenance.md) and
+  [design.md, section 9](design.md#9-real-data-collection).
+- **Re-registrations:** a company can start filing under a new CIK (ExxonMobil as
+  ExxonMobil Holdings Corp. in 2026), so a fixed ticker → CIK map needs the old CIKs too.
 - Sources: [Accessing EDGAR data](https://www.sec.gov/os/accessing-edgar-data),
   [Developer resources](https://www.sec.gov/developer), [data.sec.gov](https://data.sec.gov/).
 
@@ -96,9 +94,13 @@ or for storing and redistributing text.
 
 ### Finnhub
 
-- Company news per ticker. Third-party sources describe the free tier as US-only with
-  about **one year** of company-news history. Live news over WebSocket is premium.
-  Unconfirmed on Finnhub's pricing page, so check it.
+- Company news per ticker: headline, summary, URL, publisher, timestamp. Free key, 60
+  calls a minute. Third-party sources describe the free tier as about **one year** of
+  company-news history; live news over WebSocket is premium.
+- **Used** for the PoC windows ([data-provenance.md](data-provenance.md)). Two things
+  found in practice: the `related` field tags every ticker a story mentions (roundups and
+  peer stories come through), and the article page has to be fetched for full text, which
+  failed for about 44% of articles (paywalls, scripts).
 - Source: [API docs](https://www.finnhub.io/docs/api).
 
 ### Alpha Vantage `NEWS_SENTIMENT`
@@ -122,6 +124,10 @@ Transcripts come from vendors: S&P Capital IQ, LSEG, FactSet, Seeking Alpha and 
 API providers, usually with restrictive licences. If you transcribe audio yourself,
 `observed_at` is when your transcript finished, not when the call started.
 
+**Used here:** a few Motley Fool transcript pages, free to read, fetched once and stored
+privately, never republished. The pages also carry the site's own LLM-written summary,
+which the collector removes ([data-provenance.md](data-provenance.md)).
+
 ## Social media
 
 | Source | Status (November 2026) |
@@ -129,6 +135,9 @@ API providers, usually with restrictive licences. If you transcribe audio yourse
 | **Reddit** | Free API tier for approved **non-commercial** use, about 100 queries per minute per OAuth client. Commercial use needs Reddit's written approval and a contract, with no published rate card. Secondary sources report tighter approval since late 2025, so verify with Reddit. |
 | **StockTwits** | No public pricing. Official API access has changed over time, and some endpoints require approval. |
 | **X (Twitter)** | Paid API tiers. Costly at research volume. |
+
+**Used here (optional):** Arctic Shift, a community archive of Reddit, for r/stocks and
+r/wallstreetbets inside the PoC windows. Deleted posts are missing from it.
 
 Avoid scraping tools for these platforms: they usually break the terms of service.
 Historical social archives also miss deleted posts, which biases backtests.

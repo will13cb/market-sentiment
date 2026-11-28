@@ -1,44 +1,66 @@
 # Roadmap
 
-**Living plan, written 2026-11-28, updated the same day after phases 1.1, 1.2 and 2.1–2.4
-were built.** What to do next, in order, and why. Update it as phases
+**Living plan, written 2026-11-28, last updated the same day (proof-of-concept stage).** What to do next, in order, and why. Update it as phases
 finish; record the decisions it leads to in [decisions/](decisions/README.md). The current
 system is described in [design.md](design.md).
 
 ## Where we are
 
-Built and running live on GPT-OSS-120B: the multi-agent graph (source subgraphs, grouping,
-relations, reading), deterministic analytics, the SQLite store, and the docs and tests.
-Validated only on **20 synthetic documents**. All live runs and probes so far cost $0.23.
+**Current stage: the proof of concept.** The goal is to show a well-designed multi-agent
+system on real multi-source text, not to find alpha. Built and running live on
+GPT-OSS-120B: the agent graph (source subgraphs, grouping, relations, reading),
+deterministic analytics, the SQLite store, the collectors and the archive. Live runs so far
+used the **20 synthetic documents** only and cost $0.23; the real corpus is collected but
+not scored yet.
 
 **Progress:**
 
 - **1.1 repeated samples and 1.2 temperature: done.** In live run 4, 92% of labels were
   unanimous across 3 samples at temperature 0, and order-check disagreements were all noise,
-  not order effects.
-- **2.1 EDGAR collector, 2.3 archive and 2.4 scheduled collection: built.** Collection starts
-  once the `SEC_USER_AGENT` repository variable is set. It is GitHub Actions, not a cloud
-  scheduled task ([ADR 0015](decisions/0015-edgar-collector-and-archive.md)).
-- **1.3 hand labels:** the guide and sampler are ready in `eval/`, waiting for archived
-  filings and your labelling.
-- **The error policy (3.2) is decided:** quarantine ([ADR 0014](decisions/0014-quarantine-policy.md)).
-- **Proof-of-concept corpus: collectors built** ([data-provenance.md](data-provenance.md),
-  [ADR 0016](decisions/0016-replay-data-and-storage-split.md)). The goal of this stage is
-  to show the agent system on real multi-source text, not to find alpha. Windows (2 earnings
-  seasons × 10 stocks, 4 FOMC meetings), EDGAR backfill, Fed, Finnhub news with full text,
-  transcripts and Reddit, each ingested on its own; licensed text in the private S3 bucket.
-  **Next:** fed and transcript subgraphs (their documents are stored but not yet scored),
-  then the EDMP connection, then a scored demo run and a write-up (`docs/poc-report.md`).
+  not order effects ([ADR 0013](decisions/0013-repeated-samples-and-temperature.md)).
+- **2.1–2.5 real data: collected** ([data-provenance.md](data-provenance.md),
+  [ADR 0015](decisions/0015-edgar-collector-and-archive.md),
+  [ADR 0016](decisions/0016-replay-data-and-storage-split.md)): windows for 10 stocks × 2
+  earnings seasons and 4 FOMC meetings; 58 filing documents, 58 Fed sections, 299 news
+  articles (168 with full text), 20 earnings-call transcripts. Reddit (Arctic Shift) is
+  built but not run.
+- **3.2 error policy: decided**, quarantine ([ADR 0014](decisions/0014-quarantine-policy.md)).
+- **1.3 hand labels:** the guide and sampler are ready in `eval/`; the real corpus can now
+  be sampled, and labelling is yours.
 
-What the live runs showed matters more than what got built:
+What the live runs showed, and what is still open:
 
-- **Labels vary between fresh runs** of the same prompt (MSFT's fact-vs-perception gap moved
-  from +0.22 to +1.33 between two runs).
-- **The order checks use one sample per order**, so they can't tell an order effect from
-  ordinary sampling noise.
-- **Nothing has been checked against real text or human judgement.**
+- Labels are consistent at temperature 0 with 3 samples (92% unanimous), but **consistency
+  isn't correctness**: nothing has been checked against human judgement yet (1.3–1.4).
+- Labels came only from synthetic text so far. The first real-text run is step P3 below.
 
-So the next work is about **trust in the measurements**, not more features.
+## Proof-of-concept stage (now)
+
+| Step | What | Status |
+| --- | --- | --- |
+| P1 | **Corpus.** Collectors, S3 archive, windows; transcript parser `fool-2`; TSLA/XOM windows fixed. | done; reruns pending (windows, transcripts, news for TSLA and XOM, edgar-backfill) |
+| P2 | **Fed and transcript subgraphs.** See below. Their documents are stored but skipped by the router today. | next |
+| P3 | **One-window live run** (AAPL's latest earnings and the Oct 28 FOMC, about $0.50), then the full corpus under the $25 cap (estimate $8–15). | after P2 |
+| P4 | **EDMP connection.** Versioned snapshot tables, loader, opt-in training view; supersedes [ADR 0006](decisions/0006-defer-edmp-integration.md) for this demo (ADR 0017). | after P3 |
+| P5 | **Write-up** `docs/poc-report.md`: corpus counts, agreement, order checks, quarantines, example divergences, Fed stance across 4 meetings, cost and time. | last |
+
+**P2 in detail** (prompts `agents-v4`, rules `rules-5`, snapshot schema `agents-4`, ADR 0018):
+
+- **Fed subgraph:** `policy_stance` (hawkish, dovish, neutral, mixed; magnitude; quote),
+  `policy_focus` (inflation, labor, growth, financial_conditions, balance_sheet, other;
+  quote), `guidance` (easing, holding, tightening, unclear; certainty; quote). Output: a
+  `MacroSnapshot` for `FED` in `macro_snapshots.jsonl` (stance balance, focus mix,
+  guidance, agreement, change since the previous meeting).
+- **Transcript subgraph:** `event`, `fact`, `relevance`, plus `management` (tone:
+  confident, cautious, defensive; guidance raised, maintained, lowered, none) for prepared
+  remarks, and `qa_pressure` (analyst skepticism low, medium, high; contested topic) for
+  Q&A sections.
+- **Relevance labels** gain `peer` (a competitor's story) and `roundup` (market wraps).
+  Finnhub tags every ticker a story mentions; the share of such documents is reported as
+  a finding about the vendor's tagging, not filtered at ingestion.
+- **Divergence lens:** prepared remarks count as factual; new snapshot fields
+  `management_tone_counts`, `qa_pressure_mean`, `retail_news_gap` (forum tone minus news
+  tone). `EXPECTED_SOURCES["earnings"]` gains `transcript`.
 
 ## The one thing to start early: an honest archive
 
@@ -65,7 +87,7 @@ Goal: know, per field, how often GPT-OSS-120B agrees with itself and with a pers
 | 1.2 | **Temperature probe.** Test whether GPT-OSS on Bedrock accepts a lower sampling temperature, and what it does to self-agreement and cost. If it works, record it in the cache key. | S | a decision record: samples, temperature, or both |
 | 1.3 | **Hand-labelled evaluation set.** About 150 real documents (filings, news, Reddit) across about 10 stocks, labelled by you for event type, direction, magnitude, claim status, sarcasm, relevance and story groups. Needs Phase 2.1 for real text. | L (mostly your labelling time) | `eval/` folder with labels and a labelling guide |
 | 1.4 | **Agreement report.** A script scoring each model against the hand labels, per field: GPT-OSS-120B, Claude Haiku 4.5, Kimi K2.5. It reports agreement, cost and how often runs fail. | M | the model choice backed by numbers (an update to ADR 0005, or a new record) |
-| 1.5 | **Prompt fixes from the report.** Tuned against the hand labels only, never returns, with the eval set split into tuning and held-out halves. | M | held-out agreement improves, `agents-v4` |
+| 1.5 | **Prompt fixes from the report.** Tuned against the hand labels only, never returns, with the eval set split into tuning and held-out halves. | M | held-out agreement improves, with a new prompt version |
 
 Cost: a few dollars at k=3 on 150 documents across three models.
 
@@ -73,11 +95,11 @@ Cost: a few dollars at k=3 on 150 documents across three models.
 
 | Step | What | Size | Done when |
 | --- | --- | --- | --- |
-| 2.1 | **SEC EDGAR collector.** 8-K filings for a fixed stock list: acceptance time as `published_at`, our fetch time as `observed_at`, CIK-to-ticker mapping as of each date, and known events from 8-K items. The environment needs `sec.gov` hosts allowed and a contact User-Agent (a project address, not a personal one). | M | daily 8-K documents and `events.jsonl` for the list |
-| 2.2 | **News source.** One API (Alpaca/Benzinga or Massive): check current terms, key in the environment's secrets. | M | daily news documents with tags |
-| 2.3 | **Raw archive.** Append-only storage of every fetched document with `observed_at`, separate from the scoring store. It is never edited, only added to. | S | the archive grows every day |
-| 2.4 | **Scheduled collection.** GitHub Actions every 2 hours on weekdays, committing to the `archive` branch (no LLM, no cost). | S | a week of uninterrupted collection |
-| 2.5 | **Reddit, later.** Only with approved API access; commercial use needs a contract. Until then, social posts come from synthetic or hand-collected samples. | — | decided after access is clear |
+| 2.1 | **SEC EDGAR collector.** **Built.** 8-K and EX-99 for the stock list, "Accepted" time as `published_at`, fetch time as `observed_at`, known events from 8-K items. | M | done |
+| 2.2 | **News source.** **Built:** Finnhub company news with full article text, for the PoC windows (replay). Live daily news collection is not scheduled yet. | M | done for the PoC |
+| 2.3 | **Raw archive.** **Built:** append-only, public `archive` branch for SEC and Fed, private S3 for licensed text, corrections by retiring runs. | S | done |
+| 2.4 | **Scheduled collection.** **Built** for EDGAR (every 2 hours on weekdays). Other sources are run on demand. | S | a week of uninterrupted collection |
+| 2.5 | **Reddit.** **Built, optional:** Arctic Shift archive slices for the PoC windows (biased: deleted posts are missing). Live Reddit needs approved API access. | — | not run yet |
 | 2.6 | **AFDR adapter.** Map AFDR's `raw.documents` into the input contract if it already covers the stocks. | S | optional |
 
 ### Phase 3: Operate at real volume (after 1.4 and 2.4, M)
@@ -85,7 +107,7 @@ Cost: a few dollars at k=3 on 150 documents across three models.
 | Step | What | Size |
 | --- | --- | --- |
 | 3.1 | **Scale test.** A full day for the stock list: calls, cost and wall time per stock-day, and grouping behaviour above 25 documents. | S |
-| 3.2 | **Error policy.** Today one bad document stops the whole run. At volume, decide between aborting and quarantining the document with a recorded reason (a decision record). | S |
+| 3.2 | **Error policy.** **Decided:** quarantine the failing step and continue ([ADR 0014](decisions/0014-quarantine-policy.md)). | done |
 | 3.3 | **Daily scoring.** A scheduled run after collection, writing snapshots to the store; alerts on failures and budget. | M |
 | 3.4 | **Budget.** A new cap sized from 3.1 (the estimate is below). | — |
 
@@ -96,8 +118,9 @@ $375 with three**. That's far beyond the current $25 cap, so the budget is your 
 
 ### Phase 4: EDMP integration (after the feature set settles, M)
 
-Unblocked once Phase 1 has fixed which features are reliable
-([ADR 0006](decisions/0006-defer-edmp-integration.md)).
+The PoC (P4 above) connects to EDMP early, to demonstrate the path end to end, with the
+features flagged as not yet validated. Production use still waits until Phase 1 has fixed
+which features are reliable ([ADR 0006](decisions/0006-defer-edmp-integration.md)).
 
 - A versioned snapshot table, loader and training view in EDMP, with features pinned to
   model, prompt and rules versions.
@@ -133,7 +156,7 @@ any results are seen. Only meaningful once Phases 1 and 5 exist.
 ```mermaid
 flowchart LR
     p11["1.1 samples<br/>1.2 temperature"] --> p14["1.4 agreement report"]
-    p21["2.1 EDGAR<br/>2.2 news<br/>2.3 archive<br/>2.4 daily collection"] --> p13["1.3 hand labels"]
+    p21["2.1–2.5 collection<br/>(built)"] --> p13["1.3 hand labels"]
     p13 --> p14 --> p15["1.5 prompt fixes"]
     p14 --> p3["3 scale, error policy,<br/>daily scoring"]
     p21 --> p3
@@ -144,13 +167,15 @@ flowchart LR
 
 Phase 1.1–1.2 and Phase 2.1–2.4 run in parallel. Everything after needs both.
 
-## Decisions needed from you
+## Decisions
 
-1. **Stock list:** which stocks, and how many (10? 20? an index's current members, fixed
-   point-in-time)?
-2. **Data:** which news API, and whether to pursue Reddit access.
-3. **Budget:** a yearly cap for live scoring, given the estimate above, and whether to use
-   repeated samples by default.
-4. **Labelling:** whether you label the evaluation set yourself, and how much time you can
+Made: 10 large caps (`config/universe.json`); EDGAR, Fed, Finnhub, Motley Fool
+transcripts and Arctic Shift as sources; a $25 cap; 3 samples at temperature 0;
+quarantine as the error policy; licensed text only in private S3.
+
+Still needed from you:
+
+1. **Labelling:** whether you label the evaluation set yourself, and how much time you can
    give it. It is the step everything else rests on.
-5. **Error policy** at volume: abort the run, or quarantine the bad document.
+2. **Live budget:** a yearly cap for daily scoring beyond the PoC, given the estimate above.
+3. **Reddit:** whether to run the optional forum collector for the PoC.

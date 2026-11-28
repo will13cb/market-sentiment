@@ -7,6 +7,10 @@ The pipeline is one LangGraph `StateGraph` built in
 documents), one `relate` run per related document pair, and one `read` run per stock. Parallel branches merge through list reducers and are sorted afterwards, so the
 output order is deterministic. Why it is built this way: [design.md](design.md).
 
+Subgraphs exist for `news`, `filing` and `social`. Documents of type `fed` and `transcript`
+are accepted by the input contract but not routed until their subgraphs are built
+([roadmap, P2](roadmap.md#proof-of-concept-stage-now)); this page will gain them then.
+
 ## Compiled graph
 
 This is what LangGraph compiles, cleaned up for reading (`__start__` and `__end__`

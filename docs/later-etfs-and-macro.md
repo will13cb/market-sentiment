@@ -9,7 +9,11 @@ The plan has two routes, which can be combined:
 1. **Bottom-up:** build an ETF's sentiment from its constituent stocks, optionally
    grouped into clusters.
 2. **Top-down:** score macro news (rates, inflation, Fed) as a separate feature
-   family.
+   family. **First step under way:** FOMC statements, press conferences and minutes are
+   collected ([data-provenance.md](data-provenance.md)), and a Fed subgraph producing a
+   separate macro snapshot is the next build ([roadmap, P2](roadmap.md#proof-of-concept-stage-now)).
+   It measures what the Fed said; how that maps onto each stock or ETF stays the open
+   research question below.
 
 ## 1. Combining constituents into an ETF score
 
