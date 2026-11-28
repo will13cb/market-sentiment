@@ -11,7 +11,7 @@ and the last 4 FOMC meetings. Per stock and cutoff it produces a snapshot: event
 fact vs perception gap, crowd mood, story coverage, agreement across repeated samples,
 order checks, quarantine counts. Model: GPT-OSS-120B on AWS Bedrock
 (`openai.gpt-oss-120b-1:0`), 3 samples at temperature 0, budget cap `--budget-usd 25`
-(about $0.23 spent so far, in `data/store.sqlite`). Later: load snapshots into the owner's
+(about $5.49 recorded in `data/store.sqlite`). Later: load snapshots into the owner's
 EDMP Postgres project (`will13cb/edmp_engine`).
 
 ## Done
@@ -30,11 +30,8 @@ EDMP Postgres project (`will13cb/edmp_engine`).
 
 ## Next work, in order
 
-Follow [docs/roadmap.md, "Proof-of-concept stage"](docs/roadmap.md#proof-of-concept-stage-now):
-P2 (the Fed and transcript subgraphs, with `peer`/`roundup` relevance labels, specified
-there), P3 (a one-window live run, then the full corpus), P4 (EDMP: read the real schema
-in `will13cb/edmp_engine` first), P5 (`docs/poc-report.md`). The roadmap is the source of
-truth; this note only says where things stand.
+The audit round in [docs/roadmap.md](docs/roadmap.md#audit-round-now). The roadmap is the
+source of truth; this note only says where things stand.
 
 ## Files involved
 

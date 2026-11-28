@@ -1,6 +1,7 @@
 # Agent instructions for market-sentiment
 
-A multi-agent LangGraph system that measures what news, filings, Fed text, earnings-call
+A multi-agent LangGraph *workflow* (stateless LLM specialists in a fixed graph, not
+autonomous agents: ADR 0019) that measures what news, filings, Fed text, earnings-call
 transcripts and Reddit posts say about single US stocks. **Goal right now: a proof of
 concept that shows a well-designed AI agent system on real data, not finding alpha.**
 Start with `docs/design.md`, then `docs/data-provenance.md` and `docs/decisions/`.
@@ -8,7 +9,8 @@ Start with `docs/design.md`, then `docs/data-provenance.md` and `docs/decisions/
 ## Commands
 
 ```bash
-uv run --locked --extra dev --extra collect pytest -q          # 67 tests, offline
+uv run --locked --extra dev --extra collect pytest -q          # offline; Postgres tests skip
+EDMP_TEST_DATABASE_URL=postgresql://… uv run --locked --extra dev --extra collect --extra postgres pytest -q
 uv run --locked --extra dev --extra collect ruff check .
 uv run --locked --extra dev --extra collect python scripts/check_docs.py   # must say "docs: up to date"
 ```

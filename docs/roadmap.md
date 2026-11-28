@@ -6,12 +6,11 @@ system is described in [design.md](design.md).
 
 ## Where we are
 
-**Current stage: the proof of concept.** The goal is to show a well-designed multi-agent
-system on real multi-source text, not to find alpha. Built and running live on
-GPT-OSS-120B: the agent graph (source subgraphs, grouping, relations, reading),
-deterministic analytics, the SQLite store, the collectors and the archive. Live runs so far
-used the **20 synthetic documents** only and cost $0.23; the real corpus is collected but
-not scored yet.
+**Current stage: the proof of concept is done; acting on the external audit.** The goal
+is to show a well-designed multi-agent workflow on real multi-source text, not to find
+alpha. The full real corpus was scored (49 cutoffs, 10 stocks + FED, $4.87) and written
+up in [poc-report.md](poc-report.md) and [pipeline-walkthrough.md](pipeline-walkthrough.md).
+The audit's findings and the round that answers them are under "Audit round" below.
 
 **Progress:**
 
@@ -28,11 +27,24 @@ not scored yet.
 - **1.3 hand labels:** the guide and sampler are ready in `eval/`; the real corpus can now
   be sampled, and labelling is yours.
 
-What the live runs showed, and what is still open:
+What is still open: labels are consistent (84% unanimous on real text) but **consistency
+isn't correctness**: nothing has been checked against human judgement yet (1.3–1.4).
 
-- Labels are consistent at temperature 0 with 3 samples (92% unanimous), but **consistency
-  isn't correctness**: nothing has been checked against human judgement yet (1.3–1.4).
-- Labels came only from synthetic text so far. The first real-text run is step P3 below.
+## Audit round (now)
+
+An external audit found the engineering strong and named what holds it back. This round
+fixes everything that doesn't need hand labels:
+
+| Finding | Fix |
+| --- | --- |
+| "Agents" are single-call classifiers in a fixed workflow | Say so plainly ([ADR 0019](decisions/0019-workflow-not-autonomous-agents.md)) |
+| Tone is document-weighted (11 call sections dominate); the fact-perception gap measures source mix; attention measures the collection cap; Fed balance is section-weighted | Story- and source-weighted tone, within-source gaps, vendor counts for attention, per-kind Fed balance |
+| Summary-only articles were scored for narrative | Summaries feed event detection and relevance only |
+| Re-fetched pages may contain later edits; transcripts stamped at call start | A later-date check; Q&A stamped after the prepared remarks |
+| Grouping is the least stable stage | Hard-linked clusters collapsed before the agent; omissions repaired |
+| No tracing | A local `trace.jsonl` per cutoff and a viewer |
+| Nothing shows the specialist split is worth it; how much context do agents need? | An ablation harness (needs hand labels) and a context-sensitivity experiment (headline vs summary vs lead vs full text) |
+| Stale docs | Fixed; the docs check now also compares documented CLI defaults |
 
 ## Proof-of-concept stage (now)
 

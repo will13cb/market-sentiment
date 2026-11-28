@@ -24,6 +24,7 @@ decision changes, add a new record that supersedes the old one, and update
 | 0016 | [Replay data for past windows; public archive branch vs private S3](0016-replay-data-and-storage-split.md) | accepted |
 | 0017 | [Connect to EDMP: snapshot tables, an opt-in view, a loader that never creates assets](0017-edmp-connection.md) | accepted |
 | 0018 | [Fed and transcript subgraphs; peer and roundup relevance](0018-fed-and-transcript-subgraphs.md) | accepted; amends 0010's scoring scope |
+| 0019 | [A workflow of stateless specialists, not autonomous agents](0019-workflow-not-autonomous-agents.md) | accepted |
 
 Template for a new record: copy any file, set the next number, and fill in **Status**
 (proposed, accepted, superseded by NNNN), **Date**, **Context**, **Decision** and

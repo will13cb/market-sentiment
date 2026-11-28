@@ -1,10 +1,17 @@
 # Market sentiment agents
 
-A **multi-agent LangGraph pipeline** that measures stock market sentiment from
+A **multi-agent LangGraph workflow** that measures stock market sentiment from
 timestamped news, company filings, earnings-call transcripts and Reddit-style posts, with a separate branch for Federal Reserve text. It produces, per stock and
 cutoff time, a snapshot of many features: what happened, how factual it is, crowd
 emotion, fact vs perception, change over time, and how much of the picture the analysed
 stories cover.
+
+**What "multi-agent" means here.** LangGraph orchestrates many small, stateless LLM
+specialists in a fixed graph: parallel fan-out per source and feature, then grouping,
+relation and reading steps (Anthropic's *parallelization* and *orchestrator-workers*
+patterns). The agents don't use tools, plan, or talk to each other, by design: a
+measuring instrument has to be checkable, cacheable and comparable across runs
+([ADR 0019](docs/decisions/0019-workflow-not-autonomous-agents.md)).
 
 Current scope: **individual US stocks**, and a **proof of concept** on a small real corpus
 (10 large caps, 2 earnings seasons, 4 FOMC meetings) that shows the agent system end to
@@ -90,11 +97,11 @@ built-in price table. Claude Haiku 4.5
 | `--as-of` | one of these two | One or more cutoffs, ISO-8601 with timezone. Run oldest first. |
 | `--as-of-file` | | A file with one cutoff per line (for backfills) |
 | `--window-hours` | `24` | Lookback window `(as_of - window, as_of]` |
-| `--out-dir` | `data/runs` | One subfolder per cutoff with the six output files |
+| `--out-dir` | `data/runs` | One subfolder per cutoff with the output files listed below |
 | `--store` | `data/store.sqlite` | SQLite cache, spend ledger and snapshot history |
 | `--model` | `openai.gpt-oss-120b-1:0` | Bedrock model ID |
 | `--region` | `us-east-1` | Bedrock region |
-| `--budget-usd` | `10` | Total spend cap across all runs on this store |
+| `--budget-usd` | `25` | Total spend cap across all runs on this store |
 | `--price-in`, `--price-out` | built-in table | USD per million tokens, for models not in the table |
 | `--max-concurrency` | `8` | Parallel LLM calls |
 | `--samples` | `3` | Times each LLM question is asked; the majority answer is kept |

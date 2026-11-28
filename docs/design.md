@@ -27,6 +27,15 @@ predicts returns ([weighing.md](weighing.md)).
 
 ## 2. Principles
 
+0. **A workflow of specialists, not autonomous agents.** The graph is fixed. Each LLM
+   call answers one closed question about one text and returns labels plus a quote; no
+   agent uses tools, plans, keeps memory or talks to another. That is the
+   *parallelization* / *orchestrator-workers* pattern, chosen because a measuring
+   instrument must be checkable, cacheable and comparable
+   ([ADR 0019](decisions/0019-workflow-not-autonomous-agents.md)). Whether the split into
+   specialists beats one combined call is an open, testable question (the ablation
+   harness, once hand labels exist).
+
 1. **Code only where code is better.** Reading is the model's job: labels, quotes, which
    documents form a story, whether a text is manipulative. Code handles facts (shared
    event IDs, identical text), arithmetic (averages, differences, statistics), fixed

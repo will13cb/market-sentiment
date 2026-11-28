@@ -50,6 +50,39 @@ def cli_flags() -> dict[str, list[str]]:
     return flags
 
 
+def scoring_cli_defaults() -> dict[str, str]:
+    """`--flag` -> its literal `default=` in the scoring CLI (src/market_sentiment/cli.py)."""
+    defaults = {}
+    for node in ast.walk(ast.parse((SRC / "cli.py").read_text())):
+        if not (isinstance(node, ast.Call) and getattr(node.func, "attr", "") == "add_argument"):
+            continue
+        names = [a.value for a in node.args if isinstance(a, ast.Constant)]
+        flag = next((n for n in names if isinstance(n, str) and n.startswith("--")), None)
+        for keyword in node.keywords:
+            if flag and keyword.arg == "default" and isinstance(keyword.value, ast.Constant):
+                value = keyword.value.value
+                if isinstance(value, float) and value.is_integer():
+                    value = int(value)
+                defaults[flag] = str(value)
+    return defaults
+
+
+def documented_defaults(readme: str) -> dict[str, str]:
+    """Rows of the README's scoring-CLI table (`| Option | Default | Meaning |`) whose
+    default is a backticked literal."""
+    found, in_table = {}, False
+    for line in readme.splitlines():
+        if line.strip().startswith("| Option | Default | Meaning |"):
+            in_table = True
+            continue
+        if in_table and not line.startswith("|"):
+            break
+        match = re.match(r"\|\s*`(--[a-z-]+)`[^|]*\|\s*`([^`]+)`\s*\|", line)
+        if in_table and match:
+            found[match.group(1)] = match.group(2)
+    return found
+
+
 def documented_cli_flags(text: str) -> set[str]:
     """Flags used in `market-sentiment` commands in code blocks, or in backticks in prose."""
     found: set[str] = set()
@@ -129,6 +162,11 @@ def problems() -> list[str]:
                 found.append(f"choice '{choice}' of {flag} is not documented")
     for flag in sorted(documented_cli_flags(text) - flags.keys()):
         found.append(f"docs use {flag}, which no command-line tool defines")
+    code_defaults = scoring_cli_defaults()
+    for flag, shown in documented_defaults(readme).items():
+        if flag in code_defaults and code_defaults[flag] != shown.strip("$"):
+            found.append(f"README says {flag} defaults to {shown}; the code says "
+                         f"{code_defaults[flag]}")
 
     for field in class_fields("models.py", "Document"):
         if f"`{field}`" not in readme:
