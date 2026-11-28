@@ -47,7 +47,7 @@ flowchart LR
 | --- | --- | --- | --- |
 | 6 | **Cache, backfill, concurrency** | SQLite score cache keyed by scorer, symbol and text hash. Multiple `as_of` cutoffs per run, each pair scored once. Bounded parallel scoring with unchanged output order. | Not yet written up in docs |
 | 7 | **Structured extraction and optional judge** | Subagents return checkable fields (`event_type`, `magnitude`, a `quote`) instead of prose. An optional per-snapshot judge that is stateless, versioned, and must pass an order-invariance test. | [weighing.md](weighing.md) |
-| 8 | **Weighing harness** | Decides how much each kind of news matters, by a supervised model on point-in-time features, with walk-forward folds, an embargo, costs, a trial log and fixed baselines. Probably lives in EDMP. | [weighing.md](weighing.md) |
+| 8 | **Weighing harness** | Decides how much each kind of news matters, using a model trained on point-in-time features. Tuned in a nested walk-forward loop with a lockbox, a trial log and fixed baselines, and judged by IC, cost-adjusted returns and stability. Probably lives in an upgraded EDMP. | [weighing.md](weighing.md) |
 | 9 | **ETFs and macro** | ETF scores from constituents using point-in-time holdings and clusters. Macro sentiment as a separate feature family. | [later-etfs-and-macro.md](later-etfs-and-macro.md) |
 
 ## Separate: the confabulation research

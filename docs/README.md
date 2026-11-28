@@ -13,7 +13,7 @@ assumption. ETFs, rates and macro come later; see
 | [orchestration.md](orchestration.md) | Diagrams of the LangGraph pipeline: nodes, shared state, injected scorers, outputs |
 | [inputs.md](inputs.md) | The kinds of input that carry stock sentiment, what each one means, how it maps onto this pipeline's document fields, and the timing traps |
 | [data-sources.md](data-sources.md) | Where to get each input: free and paid sources, timestamp quality, history depth, licensing |
-| [weighing.md](weighing.md) | Plan (not built): who weighs news importance, why a learned model rather than an LLM or RL, and the evaluation harness |
+| [weighing.md](weighing.md) | Plan (not built): who weighs news importance, the nested tuning loop with a quant model, lockbox and trial log, and what to measure (IC, costs, stability) |
 | [later-etfs-and-macro.md](later-etfs-and-macro.md) | Plan (not built): ETF sentiment from constituents and clusters, macro sentiment, and the point-in-time traps |
 
 The main [README](../README.md) covers installation, the CLI and the EDMP connection.
