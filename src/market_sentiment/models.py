@@ -1,37 +1,44 @@
-from datetime import date, datetime
-from typing import Annotated
-from zoneinfo import ZoneInfo
+"""Input contract: documents to measure and known events used for coverage."""
 
-from pydantic import (
-    BaseModel,
-    ConfigDict,
-    Field,
-    StringConstraints,
-    field_validator,
-    model_validator,
-)
+from datetime import datetime
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 Nonempty = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
+EventType = Literal[
+    "earnings", "guidance", "m_and_a", "legal_regulatory", "analyst", "product", "macro", "other"
+]
+
+
+def _aware(value: datetime) -> datetime:
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError("timestamps must include a timezone")
+    return value
+
 
 class Document(BaseModel):
+    """One piece of text: a news article, a filing excerpt or a social post."""
+
     model_config = ConfigDict(extra="forbid")
 
     document_id: Nonempty
     text: Nonempty
     source: Nonempty
+    source_type: Literal["news", "filing", "social"]
     published_at: datetime
     observed_at: datetime
     symbols: list[Nonempty] = Field(min_length=1)
     event_ids: list[Nonempty] = Field(default_factory=list)
     url: str | None = None
+    # Social posts only: upvotes or the platform's equivalent, as observed.
+    engagement: int | None = Field(default=None, ge=0)
 
     @field_validator("published_at", "observed_at")
     @classmethod
     def aware(cls, value: datetime) -> datetime:
-        if value.tzinfo is None or value.utcoffset() is None:
-            raise ValueError("timestamps must include a timezone")
-        return value
+        return _aware(value)
 
     @field_validator("symbols")
     @classmethod
@@ -43,53 +50,23 @@ class Document(BaseModel):
         return max(self.published_at, self.observed_at)
 
 
-class Sentiment(BaseModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+class KnownEvent(BaseModel):
+    """An event known from an official record (8-K filing, earnings calendar)."""
 
-    score: float = Field(ge=-1, le=1)
+    model_config = ConfigDict(extra="forbid")
 
+    event_id: Nonempty
+    symbol: Nonempty
+    event_type: EventType
+    available_at: datetime
+    source: Nonempty
 
-class ScoredDocument(BaseModel):
-    document: Document
-    symbol: str
-    score: float = Field(ge=-1, le=1)
-    scorer: str
+    @field_validator("available_at")
+    @classmethod
+    def aware(cls, value: datetime) -> datetime:
+        return _aware(value)
 
-
-class FeatureRow(BaseModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
-
-    schema_version: str = "1"
-    symbol: str
-    trading_date: str
-    as_of: datetime
-    window_hours: int
-    scorer: str
-    sentiment_mean: float | None = Field(ge=-1, le=1)
-    sentiment_std: float | None = Field(ge=0, le=1)
-    sentiment_positive_share: float | None = Field(ge=0, le=1)
-    sentiment_negative_share: float | None = Field(ge=0, le=1)
-    sentiment_document_count: int = Field(ge=0)
-
-    @model_validator(mode="after")
-    def valid_snapshot(self):
-        if self.schema_version != "1" or self.window_hours <= 0:
-            raise ValueError("unsupported schema version or invalid window")
-        if self.as_of.tzinfo is None or self.as_of.utcoffset() is None:
-            raise ValueError("as_of must include a timezone")
-        if (
-            date.fromisoformat(self.trading_date)
-            != self.as_of.astimezone(ZoneInfo("America/New_York")).date()
-        ):
-            raise ValueError("trading_date must match as_of in America/New_York")
-        values = [
-            self.sentiment_mean,
-            self.sentiment_std,
-            self.sentiment_positive_share,
-            self.sentiment_negative_share,
-        ]
-        if self.sentiment_document_count == 0 and any(v is not None for v in values):
-            raise ValueError("no coverage requires null sentiment statistics")
-        if self.sentiment_document_count > 0 and any(v is None for v in values):
-            raise ValueError("covered snapshots require sentiment statistics")
-        return self
+    @field_validator("symbol")
+    @classmethod
+    def upper(cls, value: str) -> str:
+        return value.upper()

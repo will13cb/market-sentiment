@@ -1,62 +1,123 @@
+"""Command line: run the multi-agent graph for one or more snapshot times."""
+
 import argparse
-import csv
 import json
 from datetime import datetime
 from pathlib import Path
 
 from .graph import build_graph
-from .models import FeatureRow
-from .scorers import BedrockScorer, OpenAIScorer, VaderScorer
+from .llm import DEFAULT_MODEL, BedrockAgentModel, BudgetExceeded, StubAgentModel
+from .prompts import PROMPT_VERSION
+from .rules import RULES_VERSION
+from .store import Store
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Export timestamped sentiment features for EDMP")
-    parser.add_argument("--input", type=Path, required=True, help="UTF-8 document JSONL")
-    parser.add_argument("--output", type=Path, default=Path("data/features.csv"))
-    parser.add_argument("--evidence", type=Path, default=Path("data/evidence.jsonl"))
-    parser.add_argument("--as-of", required=True, help="ISO-8601 cutoff including timezone")
-    parser.add_argument("--window-hours", type=int, default=24)
-    parser.add_argument("--symbols", nargs="+", required=True, help="EDMP symbols, e.g. SPY QQQ")
-    parser.add_argument("--scorer", choices=["vader", "openai", "bedrock"], default="vader")
-    parser.add_argument("--model", help="OpenAI model or exact Bedrock model ID/profile ARN")
-    parser.add_argument("--bedrock-model", choices=["kimi", "claude", "gpt-oss"], default="kimi")
-    parser.add_argument("--region", help="AWS region (otherwise use AWS SDK configuration)")
-    args = parser.parse_args()
-    if args.output.resolve() == args.evidence.resolve():
-        parser.error("output and evidence paths must differ")
-    if args.input.resolve() in {args.output.resolve(), args.evidence.resolve()}:
-        parser.error("output paths must differ from input")
-    try:
-        documents = [
-            json.loads(line) for line in args.input.read_text().splitlines() if line.strip()
-        ]
-        cutoff = datetime.fromisoformat(args.as_of.replace("Z", "+00:00"))
-        if args.scorer == "bedrock":
-            scorer = BedrockScorer(args.bedrock_model, args.model, args.region)
-        elif args.scorer == "openai":
-            scorer = OpenAIScorer(args.model or "gpt-4.1-mini")
-        else:
-            scorer = VaderScorer()
-        result = build_graph(scorer).invoke(
-            {
-                "documents": documents,
-                "as_of": cutoff,
-                "window_hours": args.window_hours,
-                "symbols": args.symbols,
-            }
-        )
-    except (ValueError, OSError, ImportError) as exc:
-        parser.exit(2, f"market-sentiment: {exc}\n")
-    for path in (args.output, args.evidence):
-        path.parent.mkdir(parents=True, exist_ok=True)
-    with args.output.open("w", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=list(FeatureRow.model_fields))
-        writer.writeheader()
-        writer.writerows(row.model_dump(mode="json") for row in result["features"])
-    with args.evidence.open("w") as handle:
-        for item in result["scored"]:
+def _parse_time(value: str) -> datetime:
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        raise ValueError(f"timestamp needs a timezone: {value}")
+    return parsed
+
+
+def _read_jsonl(path: Path | None) -> list[dict]:
+    if path is None:
+        return []
+    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+
+
+def _write_jsonl(path: Path, items) -> None:
+    with path.open("w") as handle:
+        for item in items:
             handle.write(item.model_dump_json() + "\n")
-    print(f"Wrote {len(result['features'])} feature rows and {len(result['scored'])} evidence rows")
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="Measure stock sentiment with LangGraph agents")
+    parser.add_argument("--input", type=Path, required=True, help="Document JSONL")
+    parser.add_argument("--events", type=Path, help="Known-event JSONL for coverage (optional)")
+    parser.add_argument("--symbols", nargs="+", required=True, help="Stocks, e.g. AAPL MSFT")
+    times = parser.add_mutually_exclusive_group(required=True)
+    times.add_argument("--as-of", nargs="+", help="Snapshot cutoff(s), ISO-8601 with timezone")
+    times.add_argument("--as-of-file", type=Path, help="File with one cutoff per line")
+    parser.add_argument("--window-hours", type=int, default=24)
+    parser.add_argument("--out-dir", type=Path, default=Path("data/runs"))
+    parser.add_argument("--store", type=Path, default=Path("data/store.sqlite"))
+    parser.add_argument("--model", default=DEFAULT_MODEL, help="Bedrock model ID")
+    parser.add_argument("--region", default="us-east-1", help="Bedrock region")
+    parser.add_argument("--budget-usd", type=float, default=10.0, help="Total spend cap")
+    parser.add_argument("--price-in", type=float, help="USD per 1M input tokens (unknown models)")
+    parser.add_argument("--price-out", type=float, help="USD per 1M output tokens")
+    parser.add_argument("--max-concurrency", type=int, default=8)
+    parser.add_argument("--stub", action="store_true", help="Offline keyword stub, no Bedrock")
+    args = parser.parse_args(argv)
+
+    try:
+        raw = args.as_of if args.as_of else [
+            line.strip() for line in args.as_of_file.read_text().splitlines() if line.strip()
+        ]
+        cutoffs = sorted({_parse_time(value) for value in raw})
+        documents = _read_jsonl(args.input)
+        events = _read_jsonl(args.events)
+    except (OSError, ValueError) as exc:
+        parser.exit(2, f"market-sentiment: {exc}\n")
+    if args.max_concurrency < 1 or args.window_hours < 1:
+        parser.error("--max-concurrency and --window-hours must be at least 1")
+    if (args.price_in is None) != (args.price_out is None):
+        parser.error("give both --price-in and --price-out, or neither")
+
+    store = Store(args.store)
+    if args.stub:
+        model = StubAgentModel()
+    else:
+        prices = (args.price_in, args.price_out) if args.price_in is not None else None
+        try:
+            model = BedrockAgentModel(
+                store, args.model, budget_usd=args.budget_usd, region=args.region, prices=prices
+            )
+        except ValueError as exc:
+            parser.exit(2, f"market-sentiment: {exc}\n")
+    graph = build_graph(model)
+    spent_before = store.spent_usd()
+
+    # Oldest first, so each snapshot's change-over-time can read the previous one.
+    for as_of in cutoffs:
+        history = store.history(
+            before=as_of, window_hours=args.window_hours, model=model.name,
+            rules_version=RULES_VERSION, prompt_version=PROMPT_VERSION,
+        )
+        try:
+            result = graph.invoke(
+                {
+                    "documents": documents,
+                    "events": events,
+                    "as_of": as_of,
+                    "window_hours": args.window_hours,
+                    "symbols": args.symbols,
+                    "history": history,
+                },
+                config={"max_concurrency": args.max_concurrency},
+            )
+        except (BudgetExceeded, ValueError) as exc:
+            parser.exit(2, f"market-sentiment: {as_of.isoformat()}: {exc}\n")
+        out = args.out_dir / as_of.strftime("%Y%m%dT%H%M%SZ")
+        out.mkdir(parents=True, exist_ok=True)
+        measurements = sorted(result["measurements"], key=lambda m: (m.symbol, m.document_id))
+        relations = sorted(result.get("relations", []), key=lambda r: (r.story_id, r.other_id))
+        _write_jsonl(out / "measurements.jsonl", measurements)
+        _write_jsonl(out / "stories.jsonl", result["stories"])
+        _write_jsonl(out / "relations.jsonl", relations)
+        _write_jsonl(out / "snapshots.jsonl", result["results"])
+        for snap in result["results"]:
+            store.save_snapshot(snap, PROMPT_VERSION)
+        print(
+            f"{as_of.isoformat()}: {len(measurements)} measurements, "
+            f"{len(result['stories'])} stories, {len(result['results'])} snapshots -> {out}"
+        )
+    print(
+        f"Bedrock spend this run ${store.spent_usd() - spent_before:.4f}, "
+        f"total ${store.spent_usd():.4f} of ${args.budget_usd:.2f} cap ({model.name})"
+    )
+    store.close()
 
 
 if __name__ == "__main__":

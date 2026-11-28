@@ -6,8 +6,10 @@ Standard library only, so it runs anywhere (CI, Claude Code hook, pre-commit).
     python scripts/check_docs.py --hook   # Claude Code PostToolUse hook (JSON on stdin)
 
 Automated checks cover facts that can be extracted from code: CLI flags and their
-choices, model fields, environment variables, SQL objects, and LangGraph node names. They cannot judge prose,
-so the hook also reminds Claude which docs mention the edited module.
+choices, input fields, snapshot fields, rule names and versions, graph nodes, environment
+variables, and links to SQL files and decision records. They cannot judge prose, so the
+hook also reminds Claude which docs mention the edited module. Decision records
+(docs/decisions/) are history and are not checked against the current code.
 """
 
 import ast
@@ -54,7 +56,7 @@ def documented_cli_flags(text: str) -> set[str]:
             in_fence, in_command = not in_fence, False
             continue
         if in_fence:
-            if stripped.startswith("market-sentiment"):
+            if re.search(r"(^|\s)market-sentiment(\s|$)", stripped):
                 in_command = True
             if in_command:
                 found.update(re.findall(r"(?<![\w-])(--[a-z][a-z-]*)", stripped))
@@ -64,8 +66,8 @@ def documented_cli_flags(text: str) -> set[str]:
     return found
 
 
-def model_fields(class_name: str) -> list[str]:
-    tree = ast.parse((SRC / "models.py").read_text())
+def class_fields(module: str, class_name: str) -> list[str]:
+    tree = ast.parse((SRC / module).read_text())
     for node in tree.body:
         if isinstance(node, ast.ClassDef) and node.name == class_name:
             return [
@@ -76,40 +78,43 @@ def model_fields(class_name: str) -> list[str]:
     return []
 
 
+def module_constants(module: str) -> dict[str, object]:
+    """Top-level UPPER_CASE assignments, with literal values where they have one."""
+    constants: dict[str, object] = {}
+    for node in ast.parse((SRC / module).read_text()).body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id.isupper():
+                    try:
+                        constants[target.id] = ast.literal_eval(node.value)
+                    except ValueError:
+                        constants[target.id] = None
+    return constants
+
+
 def env_vars() -> set[str]:
     names: set[str] = set()
     for path in SRC.glob("*.py"):
         source = path.read_text()
         names.update(re.findall(r"os\.environ(?:\.get)?[\(\[]\s*\"([A-Z][A-Z0-9_]+)\"", source))
-        # Indirect lookups such as BedrockScorer.MODEL_ENV values.
-        names.update(re.findall(r"\"([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:ID|URL|KEY))\"", source))
     return names
-
-
-def sql_objects() -> dict[str, str]:
-    objects = {}
-    for path in sorted((ROOT / "sql").glob("*.sql")):
-        for name in re.findall(
-            r"CREATE\s+(?:OR\s+REPLACE\s+)?(?:TABLE|VIEW)\s+(?:IF\s+NOT\s+EXISTS\s+)?([\w.]+)",
-            path.read_text(),
-            flags=re.IGNORECASE,
-        ):
-            objects[name] = path.name
-    return objects
 
 
 def problems() -> list[str]:
     text = doc_text()
     readme = (ROOT / "README.md").read_text()
+    design = (ROOT / "docs" / "design.md").read_text()
+    inputs = (ROOT / "docs" / "inputs.md").read_text()
+    orchestration = (ROOT / "docs" / "orchestration.md").read_text()
     found = []
 
-    orchestration = ROOT / "docs" / "orchestration.md"
-    graph_source = (SRC / "graph.py").read_text()
-    nodes = re.findall(r"add_node\(\s*\"(\w+)\"", graph_source)
-    diagram = orchestration.read_text() if orchestration.exists() else ""
-    for node in nodes:
-        if not re.search(rf"\b{node}\b", diagram):
-            found.append(f"graph node '{node}' (graph.py) is missing from docs/orchestration.md")
+    # Graph nodes, source subgraphs and feature specialists must be on the diagrams page.
+    nodes = set(re.findall(r"add_node\(\s*\"(\w+)\"", (SRC / "graph.py").read_text()))
+    source_features = module_constants("schemas.py").get("SOURCE_FEATURES") or {}
+    nodes |= set(source_features) | {f for fs in source_features.values() for f in fs}
+    for node in sorted(nodes):
+        if not re.search(rf"\b{node}\b", orchestration):
+            found.append(f"graph node '{node}' is missing from docs/orchestration.md")
 
     flags = cli_flags()
     for flag, choices in flags.items():
@@ -121,28 +126,38 @@ def problems() -> list[str]:
     for flag in sorted(documented_cli_flags(text) - flags.keys()):
         found.append(f"docs use {flag}, which src/market_sentiment/cli.py does not define")
 
-    for field in model_fields("Document"):
+    for field in class_fields("models.py", "Document"):
         if f"`{field}`" not in readme:
-            found.append(f"input field `{field}` (models.Document) missing from README input contract")
-        if f"`{field}`" not in (ROOT / "docs" / "inputs.md").read_text():
+            found.append(f"input field `{field}` (models.Document) missing from README")
+        if f"`{field}`" not in inputs:
             found.append(f"input field `{field}` (models.Document) missing from docs/inputs.md")
-    for field in model_fields("FeatureRow"):
-        if f"`{field}`" not in readme:
-            found.append(f"output column `{field}` (models.FeatureRow) missing from README")
+    for field in class_fields("models.py", "KnownEvent"):
+        if f'"{field}"' not in readme and f"`{field}`" not in readme:
+            found.append(f"known-event field `{field}` (models.KnownEvent) missing from README")
+    for cls in ("AgentSnapshot", "Coverage"):
+        for field in class_fields("schemas.py", cls):
+            if f"`{field}`" not in design:
+                found.append(f"snapshot field `{field}` (schemas.{cls}) missing from docs/design.md")
+
+    rule_constants = module_constants("rules.py")
+    for name in sorted(rule_constants):
+        if name != "RULES_VERSION" and f"`{name}`" not in design:
+            found.append(f"rule {name} (rules.py) is not documented in docs/design.md")
+    for module, name in (("rules.py", "RULES_VERSION"), ("prompts.py", "PROMPT_VERSION")):
+        value = module_constants(module).get(name)
+        if value and f"`{value}`" not in design:
+            found.append(f"{name} = {value!r} ({module}) is not the version shown in docs/design.md")
 
     for name in sorted(env_vars()):
         if name not in text:
             found.append(f"environment variable {name} is read by the code but not documented")
 
-    for name, filename in sql_objects().items():
-        if name not in text and name.split(".")[-1] not in text:
-            found.append(f"SQL object {name} (sql/{filename}) is not documented")
-    for path in sorted((ROOT / "sql").glob("*.sql")):
-        if f"sql/{path.name}" not in readme:
-            found.append(f"sql/{path.name} is not mentioned in the README setup steps")
     for name in sorted(set(re.findall(r"sql/[\w.-]+\.sql", text))):
         if not (ROOT / name).exists():
             found.append(f"docs reference {name}, which does not exist")
+    for name in sorted(set(re.findall(r"decisions/(\d{4}-[\w-]+\.md)", text))):
+        if not (ROOT / "docs" / "decisions" / name).exists():
+            found.append(f"docs link to decisions/{name}, which does not exist")
     return found
 
 

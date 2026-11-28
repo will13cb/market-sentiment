@@ -56,21 +56,22 @@ similar news), then compute sentiment per cluster.
 
 ```mermaid
 flowchart LR
-    stocks["Stock pipeline (today)<br/>features.csv + evidence.jsonl"] --> rollup["ETF rollup step (later)"]
+    stocks["Stock pipeline (today)<br/>snapshots + measurements"] --> rollup["ETF rollup step (later)"]
     holdings[("Point-in-time holdings<br/>and weights")] --> rollup
     clusters[("Point-in-time cluster<br/>assignments")] -.-> rollup
-    rollup --> etf["ETF FeatureRow:<br/>scorer = aggregation label<br/>+ coverage share"]
+    rollup --> etf["ETF snapshot:<br/>aggregation label<br/>+ coverage share"]
     macro["Macro pipeline (later)<br/>own documents and prompt"] --> macrofeat["Macro features<br/>separate family"]
     etf --> edmp[("EDMP")]
     macrofeat --> edmp
 ```
 
 - **The stock graph stays unchanged.** The ETF rollup is a separate step after it. It
-  reads per-stock evidence plus point-in-time holdings and writes ETF rows with the
-  same `FeatureRow` schema, labelled with the aggregation method.
-- **New columns need a schema version bump.** Coverage share and cluster IDs mean a
-  `schema_version` change in `FeatureRow` and in `sql/001_sentiment.sql`.
-- **Training view.** `sql/002_training_view.sql` pins a scorer, and ETF rows would
-  be selected the same way, with the aggregation label in place of the scorer.
+  reads per-stock measurements and snapshots plus point-in-time holdings, and writes ETF
+  snapshots labelled with the aggregation method.
+- **New fields need a schema version bump.** Holdings coverage and cluster IDs mean a new
+  snapshot `schema_version`.
+- **EDMP.** Loading into EDMP is deferred for stocks too
+  ([ADR 0006](decisions/0006-defer-edmp-integration.md)); ETF rows would follow the same
+  path once it exists.
 - **Evaluation stays the same.** Compare against the price-only baseline using EDMP's
   folds, embargo and costs. No edge is assumed.

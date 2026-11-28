@@ -1,0 +1,336 @@
+"""LLM access for the specialist agents.
+
+`AgentModel` is the interface the graph uses. `BedrockAgentModel` calls the Bedrock
+Converse API (GPT-OSS-120B by default) through the SQLite store's cache and spend ledger.
+`StubAgentModel` is a deterministic keyword heuristic for tests and offline runs; it is
+not a measurement model.
+"""
+
+import hashlib
+import json
+import re
+import threading
+from difflib import SequenceMatcher
+from typing import Callable, Protocol
+
+from pydantic import BaseModel, ValidationError
+
+from .models import Document
+from .prompts import PROMPT_VERSION, extraction_prompt, reading_prompt, relation_prompt
+from .schemas import FEATURE_MODELS, Reading, RelationLabel
+from .store import Store
+
+DEFAULT_MODEL = "openai.gpt-oss-120b-1:0"
+
+# Approximate on-demand list prices in USD per million tokens (input, output), checked
+# November 2026. The ledger uses them to enforce the budget; confirm on the AWS pricing
+# page before relying on them for anything else.
+PRICES = {
+    "openai.gpt-oss-120b-1:0": (0.15, 0.60),
+    "openai.gpt-oss-20b-1:0": (0.07, 0.30),
+    "moonshotai.kimi-k2.5": (0.60, 3.00),
+    "us.anthropic.claude-haiku-4-5-20251001-v1:0": (1.00, 5.00),
+}
+
+MAX_ATTEMPTS = 3
+
+
+class BudgetExceeded(RuntimeError):
+    pass
+
+
+class AgentModel(Protocol):
+    name: str
+
+    def extract(self, feature: str, document: Document, symbol: str) -> BaseModel: ...
+
+    def relate(
+        self, symbol: str, earlier: Document, later: Document, later_first: bool
+    ) -> RelationLabel: ...
+
+    def read(self, symbol: str, payload: dict, story_ids: set[str]) -> Reading: ...
+
+
+def _normalise(text: str) -> str:
+    text = text.replace("’", "'").replace("‘", "'")
+    text = text.replace("“", '"').replace("”", '"')
+    return re.sub(r"\s+", " ", text).strip().casefold()
+
+
+QUOTE_SIMILARITY = 0.9  # word-level similarity accepted for a near-verbatim quote
+
+
+def _words(text: str) -> list[str]:
+    return re.findall(r"[\w$%.'-]+", text)
+
+
+def quote_in_text(quote: str, text: str) -> bool:
+    """True if the quote comes from the text.
+
+    Accepts, after normalising case, whitespace and curly quotes: an exact substring;
+    fragments joined by an ellipsis that each appear in order; or a near-verbatim span
+    (word-level similarity >= QUOTE_SIMILARITY to a passage of similar length), which
+    tolerates a dropped "the" but not an invented sentence.
+    """
+    q, t = _normalise(quote), _normalise(text)
+    if not _words(q):
+        return False
+    if q in t:
+        return True
+    parts = [p.strip(" .,") for p in re.split(r"\.\.\.|…", q) if p.strip(" .,")]
+    if len(parts) > 1:
+        position = 0
+        for part in parts:
+            found = t.find(part, position)
+            if found == -1:
+                break
+            position = found + len(part)
+        else:
+            return True
+    quote_words, text_words = _words(q), _words(t)
+    n = len(quote_words)
+    for size in range(max(1, n - 2), n + 3):
+        for start in range(0, max(1, len(text_words) - size + 1)):
+            window = text_words[start : start + size]
+            if SequenceMatcher(None, quote_words, window).ratio() >= QUOTE_SIMILARITY:
+                return True
+    return False
+
+
+def parse_json_object(text: str) -> str:
+    """Return the JSON object in a reply, tolerating code fences around it."""
+    text = text.strip()
+    start, end = text.find("{"), text.rfind("}")
+    if start == -1 or end < start:
+        raise ValueError(f"no JSON object in model reply: {text[:120]!r}")
+    return text[start : end + 1]
+
+
+class BedrockAgentModel:
+    def __init__(
+        self,
+        store: Store,
+        model_id: str = DEFAULT_MODEL,
+        *,
+        budget_usd: float = 10.0,
+        region: str | None = None,
+        prices: tuple[float, float] | None = None,
+        max_tokens: int = 2048,
+        client=None,
+    ):
+        if prices is None and model_id not in PRICES:
+            raise ValueError(f"no price known for {model_id}; pass --price-in and --price-out")
+        self.model_id = model_id
+        self.name = f"bedrock:{model_id}"
+        self.store = store
+        self.budget_usd = budget_usd
+        self.price_in, self.price_out = prices or PRICES[model_id]
+        self.max_tokens = max_tokens
+        self._pending = 0.0
+        self._lock = threading.Lock()
+        if client is None:
+            import boto3
+            from botocore.config import Config
+
+            client = boto3.client(
+                "bedrock-runtime",
+                region_name=region or "us-east-1",
+                config=Config(
+                    connect_timeout=10,
+                    read_timeout=180,
+                    retries={"mode": "standard", "total_max_attempts": 3},
+                ),
+            )
+        self.client = client
+
+    # --- public interface -----------------------------------------------------------
+
+    def extract(self, feature, document, symbol):
+        prompt = extraction_prompt(
+            document.source_type, feature, symbol, document.source, document.text
+        )
+
+        def check(result):
+            if not quote_in_text(result.quote, document.text):
+                raise ValueError(f"quote not found in {document.document_id}")
+
+        return self._json(f"extract:{feature}", prompt, FEATURE_MODELS[feature], check)
+
+    def relate(self, symbol, earlier, later, later_first):
+        prompt = relation_prompt(symbol, earlier.text, later.text, later_first)
+        return self._json("relate", prompt, RelationLabel)
+
+    def read(self, symbol, payload, story_ids):
+        def check(result):
+            unknown = set(result.key_driver_story_ids) - story_ids
+            if unknown:
+                raise ValueError(f"unknown story ids in reading: {sorted(unknown)}")
+
+        return self._json("read", reading_prompt(symbol, payload), Reading, check)
+
+    # --- internals ------------------------------------------------------------------
+
+    def _json(self, task: str, prompt: str, schema: type[BaseModel], check: Callable | None = None):
+        last_error: Exception | None = None
+        for attempt in range(MAX_ATTEMPTS):
+            text = self._complete(task, prompt, attempt)
+            try:
+                result = schema.model_validate_json(parse_json_object(text))
+                if check:
+                    check(result)
+                return result
+            except (ValidationError, ValueError) as exc:
+                last_error = exc
+        raise ValueError(f"{task}: no valid answer after {MAX_ATTEMPTS} attempts: {last_error}")
+
+    def _cost(self, input_tokens: int, output_tokens: int) -> float:
+        return (input_tokens * self.price_in + output_tokens * self.price_out) / 1_000_000
+
+    def _complete(self, task: str, prompt: str, attempt: int) -> str:
+        # Each attempt has its own cache entry: a retry after an invalid answer is a new
+        # call, and a rerun replays the same sequence of answers.
+        key = hashlib.sha256(
+            json.dumps(
+                {"model": self.model_id, "prompt": prompt, "attempt": attempt,
+                 "max_tokens": self.max_tokens, "version": PROMPT_VERSION},
+                sort_keys=True,
+            ).encode()
+        ).hexdigest()
+        cached = self.store.cache_get(key)
+        if cached:
+            return cached[0]
+        # Reserve the worst case (about 1 token per 3 characters, full max_tokens) so
+        # concurrent calls can't jointly overshoot the cap.
+        worst = self._cost(len(prompt) // 3 + 100, self.max_tokens)
+        with self._lock:
+            if self.store.spent_usd() + self._pending + worst > self.budget_usd:
+                raise BudgetExceeded(
+                    f"Bedrock budget of ${self.budget_usd:.2f} would be exceeded "
+                    f"(spent ${self.store.spent_usd():.4f})"
+                )
+            self._pending += worst
+        try:
+            response = self.client.converse(
+                modelId=self.model_id,
+                messages=[{"role": "user", "content": [{"text": prompt}]}],
+                inferenceConfig={"maxTokens": self.max_tokens},
+            )
+            usage = response.get("usage", {})
+            tokens_in, tokens_out = usage.get("inputTokens", 0), usage.get("outputTokens", 0)
+            self.store.record_spend(
+                self.model_id, task, tokens_in, tokens_out, self._cost(tokens_in, tokens_out)
+            )
+        finally:
+            with self._lock:
+                self._pending -= worst
+        if response.get("stopReason") not in {"end_turn", "stop_sequence"}:
+            # Not cached: an incomplete reply should be retried, not replayed.
+            return f"incomplete reply: {response.get('stopReason')}"
+        blocks = response.get("output", {}).get("message", {}).get("content", [])
+        text = "".join(block.get("text", "") for block in blocks)
+        self.store.cache_put(key, self.model_id, task, text, tokens_in, tokens_out)
+        return text
+
+
+# --- Offline stub -------------------------------------------------------------------
+
+_POSITIVE = ("beat", "rose", "grew", "record", "strong", "ahead", "gains", "loading up",
+             "insane", "print money", "twice", "expansion")
+_NEGATIVE = ("below", "cut", "lowered", "probe", "investigation", "fines", "fear", "selling",
+             "joke", "puts", "downgraded", "stretched", "bad", "go nowhere", "decline")
+_EVENT_KEYWORDS = [
+    ("legal_regulatory", ("investigation", "probe", "antitrust", "regulator", "lawsuit")),
+    ("guidance", ("guidance", "outlook", "expects", "growth of")),
+    ("analyst", ("price target", "downgraded", "upgraded", "rating", "analysts lowered")),
+    ("m_and_a", ("acquire", "acquisition", "merger")),
+    ("earnings", ("revenue", "quarter", "results", "earnings")),
+    ("product", ("chip", "launch", "unveiled", "orders", "shipments")),
+]
+_ALIASES = {"AAPL": ("apple", "iphone"), "MSFT": ("microsoft", "azure"), "NVDA": ("nvidia",)}
+
+
+def _first_sentence(text: str) -> str:
+    match = re.match(r"(.+?[.!?])(\s|$)", text.strip(), flags=re.S)
+    return (match.group(1) if match else text.strip())[:400]
+
+
+class StubAgentModel:
+    """Keyword heuristics with the same interface as the Bedrock model. Tests only."""
+
+    name = "stub-heuristic-1"
+
+    def extract(self, feature, document, symbol):
+        text = document.text.lower()
+        pos = sum(word in text for word in _POSITIVE)
+        neg = sum(word in text for word in _NEGATIVE)
+        direction = (
+            "mixed" if pos and neg else "positive" if pos else "negative" if neg else "neutral"
+        )
+        quote = _first_sentence(document.text)
+        if feature == "event":
+            event_type = next(
+                (kind for kind, words in _EVENT_KEYWORDS if any(w in text for w in words)), "other"
+            )
+            large = any(w in text for w in ("10%", "fines", "twice", "insane", "joke"))
+            return FEATURE_MODELS["event"](
+                event_type=event_type, direction=direction,
+                magnitude="large" if large else "medium",
+                orientation="forward_looking"
+                if any(w in text for w in ("expect", "will", "outlook", "guidance"))
+                else "reported",
+                quote=quote,
+            )
+        if feature == "fact":
+            if document.source_type == "filing":
+                status = "confirmed_fact"
+            elif any(w in text for w in ("heard", "unverified", "sources say", "if true")):
+                status = "rumor"
+            elif document.source_type == "social":
+                status = "opinion"
+            else:
+                status = "attributed_report"
+            hedged = any(w in text for w in ("could", "may", "might", "reportedly", "if true"))
+            return FEATURE_MODELS["fact"](
+                claim_status=status, hedging="some" if hedged else "none", quote=quote
+            )
+        if feature == "crowd":
+            emotion = (
+                "hype" if "🚀" in document.text
+                else "fear" if any(w in text for w in ("puts", "fear", "selling"))
+                else "neutral"
+            )
+            return FEATURE_MODELS["crowd"](
+                emotion=emotion,
+                intensity="high" if document.text.count("🚀") >= 2 or "!" in text else "medium",
+                sarcasm="/s" in text or "oh great" in text,
+                quote=quote,
+            )
+        aliases = (symbol.lower(), *_ALIASES.get(symbol, ()))
+        opening = " ".join(document.text.lower().split()[:8])
+        named = any(a in text for a in aliases)
+        if len(document.symbols) == 1:
+            relevance = "primary" if named else "mention"
+        else:
+            relevance = "secondary" if any(a in opening for a in aliases) else "mention"
+        stance = {"positive": "bullish", "negative": "bearish"}.get(direction, direction)
+        if document.source_type != "social":
+            stance = "neutral"
+        return FEATURE_MODELS["relevance"](relevance=relevance, stance=stance, quote=quote)
+
+    def relate(self, symbol, earlier, later, later_first):
+        if _normalise(earlier.text) == _normalise(later.text):
+            return RelationLabel(relation="repeats")
+        directions = {self.extract("event", d, symbol).direction for d in (earlier, later)}
+        if {"positive", "negative"} <= directions:
+            return RelationLabel(relation="contradicts")
+        return RelationLabel(relation="confirms")
+
+    def read(self, symbol, payload, story_ids):
+        tone = payload["snapshot"]["tone_mean"] or 0.0
+        direction = "bullish" if tone > 0.15 else "bearish" if tone < -0.15 else "neutral"
+        ranked = sorted(payload["stories"], key=lambda s: (-abs(s["tone_mean"]), s["story_id"]))
+        return Reading(
+            direction=direction,
+            confidence="medium" if payload["coverage"]["sufficient"] else "low",
+            key_driver_story_ids=[s["story_id"] for s in ranked[:3]],
+        )

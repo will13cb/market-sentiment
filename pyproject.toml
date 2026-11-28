@@ -4,15 +4,12 @@ build-backend = "hatchling.build"
 
 [project]
 name = "edmp-market-sentiment"
-version = "0.1.0"
-description = "A small LangGraph sentiment feature pipeline for EDMP"
+version = "0.2.0"
+description = "Multi-agent LangGraph pipeline measuring stock market sentiment features"
 requires-python = ">=3.11"
-dependencies = ["langgraph>=1.0,<2", "pydantic>=2.9,<3", "vaderSentiment==3.3.2"]
+dependencies = ["langgraph>=1.0,<2", "pydantic>=2.9,<3", "boto3>=1.39,<2"]
 
 [project.optional-dependencies]
-bedrock = ["boto3>=1.35,<2"]
-openai = ["langchain-openai>=1.0,<2"]
-postgres = ["psycopg[binary]>=3.2,<4"]
 dev = ["pytest>=8,<10", "ruff>=0.9,<1"]
 
 [project.scripts]

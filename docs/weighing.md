@@ -23,7 +23,7 @@ belongs where it can be validated out of sample.
 
 | Layer | Who | Job | Example |
 | --- | --- | --- | --- |
-| **Measurement** | LLM subagents (or VADER) | Record what each document says. No judgement of price impact. | `event_type: guidance_cut`, `direction: negative`, `magnitude: large`, plus a `quote` that code checks against the text |
+| **Measurement** | LLM specialist agents | Record what each document says. No judgement of price impact. | `event_type: guidance_cut`, `direction: negative`, `magnitude: large`, plus a `quote` that code checks against the text |
 | **Bookkeeping** | Fixed rules, chosen in advance and versioned | Definitions, not predictions | Count one event once across syndicated copies. Time-decay by age. Bucket by event type. |
 | **Weighing** | A model trained on past outcomes | Learn how much each kind of news predicts returns | Learns that a guidance cut matters more than a product launch, possibly by sector |
 
@@ -59,13 +59,12 @@ weights feed into it, two layers are fitting the same signal. Choose one:
 
 ## 4. Making the weights learnable
 
-A model can only learn weights for categories the features expose. Per symbol and
-snapshot, add the count and mean score for each event bucket:
-
-`earnings`, `guidance`, `m&a`, `legal_regulatory`, `analyst`, `product`, `other`
-
-This changes `aggregate` and `FeatureRow`, so it needs a `schema_version` bump (also
-in `sql/001_sentiment.sql`).
+A model can only learn weights for categories the features expose. The agent
+snapshots already do this: `event_type_counts` and `event_type_tone` give the count and
+mean tone per event bucket (`earnings`, `guidance`, `m_and_a`, `legal_regulatory`,
+`analyst`, `product`, `macro`, `other`), alongside the claim-status, crowd, fact-vs-perception
+and coverage features ([design.md, section 7](design.md#7-snapshot-output-agents-1)).
+New buckets mean a new `schema_version` for the snapshot.
 
 - **Event data is sparse.** A large stock may have only a few guidance cuts a year.
   Keep the buckets few, and use regularisation or pooling across stocks.
@@ -192,7 +191,7 @@ policy learns to exploit backtest quirks.
 Move to the next step only after the previous one beats the baselines out of sample,
 through the same loop:
 
-1. Equal-weight sentiment (today's `aggregate`), evaluated in the loop to set the bar
+1. Equal-weight sentiment (the snapshot's `tone_mean`), evaluated in the loop to set the bar
 2. Event-bucket features, weighted by EDMP's model (option A)
 3. A tuned single score (option B), as a comparison
 4. A contextual bandit, if adapting over time helps

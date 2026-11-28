@@ -1,0 +1,172 @@
+"""Schemas for the multi-agent pipeline.
+
+Every LLM output is a closed set of labels plus a verbatim quote. Extra fields are
+rejected, so no model-written rationale can be stored or passed to a later step.
+"""
+
+from datetime import datetime
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+from .models import EventType
+
+Quote = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=400)]
+
+SourceType = Literal["news", "filing", "social"]
+Feature = Literal["event", "fact", "crowd", "relevance"]
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+
+# --- Specialist outputs (LLM) -------------------------------------------------------
+
+
+class EventFeatures(_Strict):
+    event_type: EventType
+    direction: Literal["positive", "negative", "mixed", "neutral"]
+    magnitude: Literal["small", "medium", "large"]
+    orientation: Literal["reported", "forward_looking", "none"]
+    quote: Quote
+
+
+class FactFeatures(_Strict):
+    claim_status: Literal["confirmed_fact", "attributed_report", "rumor", "opinion"]
+    hedging: Literal["none", "some", "heavy"]
+    quote: Quote
+
+
+class CrowdFeatures(_Strict):
+    emotion: Literal["fear", "greed", "hype", "anger", "optimism", "neutral", "mixed"]
+    intensity: Literal["low", "medium", "high"]
+    sarcasm: bool
+    quote: Quote
+
+
+class RelevanceFeatures(_Strict):
+    relevance: Literal["primary", "secondary", "mention"]
+    stance: Literal["bullish", "bearish", "neutral", "mixed"]
+    quote: Quote
+
+
+FEATURE_MODELS: dict[str, type[_Strict]] = {
+    "event": EventFeatures,
+    "fact": FactFeatures,
+    "crowd": CrowdFeatures,
+    "relevance": RelevanceFeatures,
+}
+
+# Source type -> feature specialists inside that source's subgraph. Filings have no
+# crowd emotion to measure; news gets it as "tone of coverage".
+SOURCE_FEATURES: dict[str, tuple[str, ...]] = {
+    "news": ("event", "fact", "crowd", "relevance"),
+    "filing": ("event", "fact", "relevance"),
+    "social": ("event", "fact", "crowd", "relevance"),
+}
+
+
+class RelationLabel(_Strict):
+    relation: Literal["confirms", "contradicts", "adds_new", "repeats", "unrelated"]
+
+
+class Reading(_Strict):
+    direction: Literal["bullish", "bearish", "neutral", "mixed"]
+    confidence: Literal["low", "medium", "high"]
+    key_driver_story_ids: list[str] = Field(max_length=3)
+
+
+# --- Records produced by the graph ------------------------------------------------
+
+
+class Measurement(_Strict):
+    """Everything measured about one document for one symbol."""
+
+    document_id: str
+    symbol: str
+    source: str
+    source_type: SourceType
+    credibility: Literal["official", "established_news", "other_news", "social"]
+    available_at: datetime
+    text_sha256: str
+    event_ids: list[str]
+    engagement: int | None
+    flags: list[str]
+    model: str
+    prompt_version: str
+    event: EventFeatures
+    fact: FactFeatures
+    crowd: CrowdFeatures | None
+    relevance: RelevanceFeatures
+    tone: float = Field(ge=-1, le=1)
+
+
+class Relation(_Strict):
+    story_id: str
+    anchor_id: str
+    other_id: str
+    relation: Literal["confirms", "contradicts", "adds_new", "repeats", "unrelated", "uncertain"]
+    method: Literal["identical_text", "llm_both_orders"]
+
+
+class Story(_Strict):
+    story_id: str
+    symbol: str
+    document_ids: list[str]
+    anchor_id: str
+    first_available_at: datetime
+    event_ids: list[str]
+    event_type: EventType
+    source_types: list[str]
+    tone_mean: float
+
+
+class Coverage(_Strict):
+    known_events_in_window: int
+    known_event_coverage: float | None
+    observed_stories: int
+    estimated_total_stories: float | None
+    estimated_total_low: float | None
+    estimated_total_high: float | None
+    story_coverage_estimate: float | None
+    source_breadth: float | None
+    sufficient: bool
+    insufficient_reasons: list[str]
+    rules_version: str
+
+
+class AgentSnapshot(_Strict):
+    schema_version: Literal["agents-1"] = "agents-1"
+    symbol: str
+    as_of: datetime
+    window_hours: int
+    model: str
+    document_count: int
+    mention_only_count: int
+    flagged_count: int
+    story_count: int
+    tone_mean: float | None
+    tone_std: float | None
+    event_type_counts: dict[str, int]
+    event_type_tone: dict[str, float]
+    claim_status_shares: dict[str, float]
+    heavy_hedging_share: float | None
+    social_document_count: int
+    social_engagement: int
+    crowd_emotion_counts: dict[str, int]
+    crowd_intensity_mean: float | None
+    sarcasm_share: float | None
+    stance_agreement: float | None
+    factual_tone: float | None
+    perceived_tone: float | None
+    fact_perception_gap: float | None
+    fact_perception_divergent: bool | None
+    previous_as_of: datetime | None
+    tone_change: float | None
+    document_count_change: int | None
+    attention_change: int | None
+    new_event_types: list[str] | None
+    coverage: Coverage
+    reading: Reading | None
+    reading_order_stable: bool | None

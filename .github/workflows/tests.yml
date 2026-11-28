@@ -3,21 +3,6 @@ on: [push, pull_request]
 jobs:
   test:
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_PASSWORD: test
-          POSTGRES_DB: sentiment_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-    env:
-      TEST_DATABASE_URL: postgresql://postgres:test@localhost:5432/sentiment_test
     strategy:
       matrix:
         python: ['3.11', '3.12']
@@ -26,8 +11,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - run: pip install -e '.[dev,postgres]'
+      - run: pip install -e '.[dev]'
       - run: ruff check .
       - run: python scripts/check_docs.py
       - run: pytest -q
-      - run: market-sentiment --input examples/documents.jsonl --symbols AAPL MSFT NVDA --as-of 2026-11-09T21:00:00Z
+      # Offline smoke run of the full graph over both example days (no Bedrock calls).
+      - run: >-
+          market-sentiment --stub --input examples/documents.jsonl --events examples/events.jsonl
+          --symbols AAPL MSFT NVDA --as-of 2026-11-09T23:00:00Z 2026-11-10T23:00:00Z

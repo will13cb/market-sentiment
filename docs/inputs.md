@@ -24,6 +24,8 @@ For stocks:
 | `symbols` | Which stocks the text is about | Only companies the text is *about*, not every ticker mentioned in passing (see section 3). |
 | `event_ids` | Optional links to structured events | For example `earnings:AAPL:2026Q4` or an EDGAR accession, so later steps can group a press release, its 8-K and the news coverage. |
 | `url` | Optional link back to the original | For audit only. Not scored. |
+| `source_type` | `news`, `filing` or `social` | Required. The pipeline routes each document to the subgraph for its source type. |
+| `engagement` | Optional count for social posts | Upvotes or the platform's equivalent, as observed at `observed_at`. Used for attention features, never scored. |
 
 The pipeline uses `available_at = max(published_at, observed_at)` and scores only
 documents available inside `(as_of − window, as_of]`. Getting the two timestamps
@@ -154,18 +156,18 @@ this text scorer:
 1. **Two timestamps, never invented.** `observed_at` records when you first saw the
    text. Backtests on re-downloaded history are research replays (see the README's
    time section).
-2. **One document, one stock, one score.** Scorers are stateless: each call sees one
-   text and one symbol and returns a number. They store no rationale and never see
-   earlier scores. This is a **precaution, not an established result**: saved model
+2. **One document, one stock, one set of labels.** Agents are stateless: each call sees
+   one text and one symbol and returns closed labels plus a checked quote. They store no
+   rationale and never see earlier outputs. This is a **precaution, not an established result**: saved model
    explanations *may* steer later choices regardless of the evidence. Whether they do
    is an open research question. A stated reason also can't show that a score was free
    of the model's own knowledge of what happened next, and no timestamp check catches
-   that. The rule is also justified on its own terms: stateless numeric scores are
+   that. The rule is also justified on its own terms: stateless labelled outputs are
    checkable, cacheable and comparable across models.
 3. **Missing coverage is not neutral.** A stock with no documents gets count 0 and
    empty statistics. Small-cap stocks often have no coverage on most days.
-4. **Pin the scorer.** Never mix scorers or prompt versions across dates in one
-   training set.
+4. **Pin the model, prompts and rules.** Never mix models, prompt versions or rule
+   versions across dates in one training set.
 5. **LLMs know history.** For dates before a model's training cutoff, an LLM scorer
    may know what happened next. Treat historical LLM backtests as optimistic. Only
    forward (live or paper) evaluation after the cutoff is clean.

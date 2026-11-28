@@ -1,91 +1,78 @@
 # LangGraph orchestration
 
-The pipeline is a LangGraph `StateGraph` built in
-[`src/market_sentiment/graph.py`](../src/market_sentiment/graph.py). It is a **fixed,
-linear graph**: no branching, no loops, no agent memory. Each node is a plain function
-that reads keys from a shared state dictionary and returns new keys.
+The pipeline is one LangGraph `StateGraph` built in
+[`src/market_sentiment/graph.py`](../src/market_sentiment/graph.py), with one compiled
+**subgraph per source type**. Fan-out uses LangGraph's `Send`: one subgraph run per
+(document, symbol) pair, one `relate` run per related document pair, and one `read` run per
+symbol. Parallel branches merge through list reducers and are sorted afterwards, so the
+output order is deterministic. Why it is built this way: [design.md](design.md).
 
 ## Compiled graph
 
-This is what LangGraph itself compiles. Regenerate it with:
+This is what LangGraph compiles, cleaned up for reading (`__start__` and `__end__`
+renamed). Dashed edges are conditional fan-outs. Regenerate the raw version with:
 
 ```bash
-python -c "from market_sentiment import build_graph; from market_sentiment.scorers import VaderScorer; print(build_graph(VaderScorer()).get_graph().draw_mermaid())"
+python -c "from market_sentiment import build_graph; from market_sentiment.llm import StubAgentModel; print(build_graph(StubAgentModel()).get_graph(xray=1).draw_mermaid())"
 ```
 
 ```mermaid
 graph TD;
-    __start__([START]):::first
-    prepare(prepare)
-    score(score)
-    aggregate(aggregate)
-    __end__([END]):::last
-    __start__ --> prepare;
-    prepare --> score;
-    score --> aggregate;
-    aggregate --> __end__;
-    classDef default fill:#f2f0ff,line-height:1.2
-    classDef first fill-opacity:0
-    classDef last fill:#bfb6fc
+    start([START]) --> prepare
+    prepare -.-> news_start
+    prepare -.-> filing_start
+    prepare -.-> social_start
+    prepare -.-> link_stories
+    subgraph news
+        news_start([start]) --> news_event[event] & news_fact[fact] & news_crowd[crowd] & news_relevance[relevance]
+        news_event & news_fact & news_crowd & news_relevance --> news_validate[validate]
+    end
+    subgraph filing
+        filing_start([start]) --> filing_event[event] & filing_fact[fact] & filing_relevance[relevance]
+        filing_event & filing_fact & filing_relevance --> filing_validate[validate]
+    end
+    subgraph social
+        social_start([start]) --> social_event[event] & social_fact[fact] & social_crowd[crowd] & social_relevance[relevance]
+        social_event & social_fact & social_crowd & social_relevance --> social_validate[validate]
+    end
+    news_validate --> link_stories
+    filing_validate --> link_stories
+    social_validate --> link_stories
+    link_stories -.-> relate
+    link_stories -.-> build_snapshots
+    relate --> build_snapshots
+    build_snapshots -.-> read
+    build_snapshots -.-> finalize
+    read --> finalize
+    finalize --> finish([END])
 ```
 
-## End-to-end view
+## Nodes
 
-The graph does no input or output itself. The CLI (`cli.py`) reads the JSONL,
-picks a scorer, runs the graph and writes the files. The scorer is injected into
-`build_graph(scorer)` and called once per document–symbol pair.
+| Node | Kind | Reads | Writes | Stops the run when |
+| --- | --- | --- | --- | --- |
+| `prepare` | code | `documents`, `events`, `as_of`, `window_hours`, `symbols` | `eligible`, `known_events`, normalised `symbols` | `as_of` has no timezone, the window isn't positive, there are no symbols, a document is invalid, or one ID has conflicting content |
+| `news`, `filing`, `social` | subgraph | one `document` and one `symbol` | `measurements` (one record) | a specialist gives no valid answer after 3 attempts, or a quote fails the check |
+| `event`, `fact`, `crowd`, `relevance` | LLM, inside the subgraphs | the document and symbol | that feature's labels and a quote | (retries inside the model layer) |
+| `validate` | code, inside the subgraphs | all specialist outputs | a `Measurement` with `tone`, `credibility`, `flags` | a missing output or a failed quote check |
+| `link_stories` | code | `measurements`, document texts | `stories`, plus `repeats` relations for identical copies | |
+| `relate` | LLM, both orders | one story, its anchor and one later document | one `Relation`, `uncertain` if the two orders disagree | no valid answer after 3 attempts |
+| `build_snapshots` | code | measurements, stories, known events, `history` | one `AgentSnapshot` per symbol, without a reading | |
+| `read` | LLM, both orders | one snapshot's numbers and story labels (no text) | a reading, or none if the orders disagree | no valid answer after 3 attempts |
+| `finalize` | code | snapshots and readings | `results`, sorted by symbol | |
 
-```mermaid
-flowchart TB
-    subgraph caller["CLI: cli.py"]
-        docs[/"documents.jsonl"/]
-        params[/"as_of, window_hours, symbols"/]
-    end
+If a step has nothing to fan out to (no eligible documents, no multi-document stories, no
+symbol with stories), the graph skips straight to the next code node.
 
-    subgraph pipeline["LangGraph graph.py, no I/O"]
-        prepare["<b>prepare</b><br/>validate each document<br/>deduplicate by document_id<br/>window filter on available_at<br/>normalise symbols"]
-        score["<b>score</b><br/>one call per (document, symbol) pair"]
-        aggregate["<b>aggregate</b><br/>per symbol: mean, std,<br/>positive/negative share, count"]
-        prepare -- "state: eligible, symbols" --> score
-        score -- "state: scored" --> aggregate
-    end
+## Why a fixed graph with stateless agents
 
-    subgraph scorers["Injected scorer, stateless"]
-        vader["VADER<br/>default, offline"]
-        openai["OpenAI"]
-        bedrock["Bedrock<br/>Kimi, Claude, GPT-OSS"]
-    end
-
-    docs --> prepare
-    params --> prepare
-    score <-. "text + symbol in,<br/>score in [-1, 1] out" .-> scorers
-
-    aggregate -- "state: features" --> csv[/"features.csv"/]
-    score -- "state: scored" --> evidence[/"evidence.jsonl"/]
-    csv --> loader["edmp.py loader"]
-    loader --> table[("analytics.sentiment_features")]
-    table --> view["analytics.v_training_dataset_sentiment"]
-```
-
-## What each node reads and writes
-
-| Node | Reads from state | Writes to state | Fails the run when |
-| --- | --- | --- | --- |
-| `prepare` | `documents`, `as_of`, `window_hours`, `symbols` | `eligible` (sorted by ID), `symbols` (uppercased, sorted) | `as_of` has no timezone, the window is not positive, there are no symbols, a document is invalid, or one ID has conflicting content |
-| `score` | `eligible`, `symbols` | `scored`: one `ScoredDocument` per pair | the scorer raises, or returns a score outside [-1, 1] |
-| `aggregate` | `scored`, `symbols`, `as_of`, `window_hours` | `features`: one `FeatureRow` per requested symbol | a row breaks the `FeatureRow` rules (for example statistics without coverage) |
-
-The CLI writes `features.csv` from `features` and `evidence.jsonl` from `scored`.
-
-## Why a fixed graph rather than agents
-
-- **No memory between calls.** Each scorer call sees one text and one symbol, and returns
-  only a number (`Sentiment` allows a single `score` field). No rationale is stored or
-  passed on, so an earlier output has no channel to influence a later one.
-- **Deterministic order.** Documents and symbols are sorted before scoring, so the same
-  inputs give the same evidence and feature order.
-- **Errors stop the run.** There is no retry-with-another-agent and no neutral fallback.
-  A failure surfaces instead of becoming a fake observation.
+- **No memory between calls.** Each specialist sees one text and one symbol and returns
+  labels and a quote. Extra fields are rejected, so no rationale is stored or passed on,
+  and an earlier output has no channel to influence a later one.
+- **Deterministic order.** Documents, symbols and parallel results are sorted, so the same
+  inputs give the same outputs, and cached answers make reruns identical.
+- **Errors stop the run.** After three invalid attempts a step fails the run. There is no
+  silent neutral fallback.
 
 See [inputs.md, section 5](inputs.md#5-rules-that-keep-the-features-honest) for the
 reasoning behind these rules.

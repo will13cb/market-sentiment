@@ -1,0 +1,5 @@
+{"event_id": "earnings:AAPL:2026Q4", "symbol": "AAPL", "event_type": "earnings", "available_at": "2026-11-09T20:35:00Z", "source": "synthetic-calendar"}
+{"event_id": "update:MSFT:azure-2026-11", "symbol": "MSFT", "event_type": "earnings", "available_at": "2026-11-09T14:00:00Z", "source": "synthetic-calendar"}
+{"event_id": "legal:MSFT:ec-cloud", "symbol": "MSFT", "event_type": "legal_regulatory", "available_at": "2026-11-09T18:00:00Z", "source": "synthetic-sec-8k"}
+{"event_id": "product:NVDA:chip-launch", "symbol": "NVDA", "event_type": "product", "available_at": "2026-11-09T16:00:00Z", "source": "synthetic-calendar"}
+{"event_id": "dividend:NVDA:2026-11-09", "symbol": "NVDA", "event_type": "other", "available_at": "2026-11-09T21:00:00Z", "source": "synthetic-sec-8k"}

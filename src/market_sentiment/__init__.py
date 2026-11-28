@@ -1,4 +1,4 @@
-"""Market sentiment features for EDMP."""
+"""Multi-agent stock market sentiment measurement (LangGraph)."""
 
 from .graph import build_graph
 

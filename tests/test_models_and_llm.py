@@ -1,0 +1,153 @@
+import json
+import re
+
+import pytest
+from pydantic import ValidationError
+
+from market_sentiment.llm import (
+    BedrockAgentModel,
+    BudgetExceeded,
+    parse_json_object,
+    quote_in_text,
+)
+from market_sentiment.models import Document, KnownEvent
+from market_sentiment.schemas import EventFeatures, Reading
+
+from .conftest import doc
+
+GOOD_EVENT = {
+    "event_type": "earnings", "direction": "positive", "magnitude": "medium",
+    "orientation": "reported", "quote": "Apple reported strong revenue growth.",
+}
+
+
+class FakeClient:
+    """Bedrock stand-in: returns queued replies and records every call."""
+
+    def __init__(self, replies, stop="end_turn"):
+        self.replies, self.stop, self.calls = list(replies), stop, []
+
+    def converse(self, **kwargs):
+        self.calls.append(kwargs)
+        reply = self.replies.pop(0)
+        stop = self.stop if not isinstance(reply, tuple) else reply[1]
+        text = reply if not isinstance(reply, tuple) else reply[0]
+        return {
+            "stopReason": stop,
+            "usage": {"inputTokens": 1000, "outputTokens": 200},
+            "output": {"message": {"content": [{"reasoningContent": {}}, {"text": text}]}},
+        }
+
+
+def model(store, replies, **kwargs):
+    return BedrockAgentModel(store, client=FakeClient(replies), **kwargs)
+
+
+# --- input contract ---------------------------------------------------------------
+
+
+def test_document_contract():
+    d = Document.model_validate(doc(symbols=["aapl", "AAPL"], engagement=3))
+    assert d.symbols == ["AAPL"] and d.engagement == 3
+    with pytest.raises(ValidationError):
+        Document.model_validate({k: v for k, v in doc().items() if k != "source_type"})
+    with pytest.raises(ValidationError, match="timezone"):
+        Document.model_validate(doc(observed_at="2026-11-09T15:00:00"))
+    with pytest.raises(ValidationError):
+        Document.model_validate(doc(engagement=-1))
+    with pytest.raises(ValidationError):
+        Document.model_validate(doc(unknown_field=1))
+
+
+def test_known_event_contract():
+    e = KnownEvent.model_validate(
+        {"event_id": "e", "symbol": "aapl", "event_type": "earnings",
+         "available_at": "2026-11-09T20:00:00Z", "source": "calendar"}
+    )
+    assert e.symbol == "AAPL"
+
+
+def test_outputs_reject_rationales_and_unknown_labels():
+    with pytest.raises(ValidationError):
+        EventFeatures.model_validate(GOOD_EVENT | {"reason": "because margins"})
+    with pytest.raises(ValidationError):
+        EventFeatures.model_validate(GOOD_EVENT | {"direction": "very positive"})
+    with pytest.raises(ValidationError):
+        Reading.model_validate({"direction": "bullish", "confidence": "high",
+                                "key_driver_story_ids": ["a", "b", "c", "d"]})
+
+
+# --- helpers ----------------------------------------------------------------------
+
+
+def test_quote_matching_and_json_parsing():
+    text = "Apple’s outlook   came in below\nexpectations."
+    assert quote_in_text("apple's outlook came in below expectations", text)
+    assert not quote_in_text("Apple raised its outlook", text)
+    assert not quote_in_text("  ", text)
+    wire = ("Apple beat analyst revenue estimates for the fourth quarter as iPhone sales rose, "
+            "but its outlook of 3% to 5% came in below the 7% Wall Street had expected.")
+    # Real GPT-OSS slips: a dropped word, and an ellipsis joining two exact fragments.
+    assert quote_in_text("its outlook of 3% to 5% came in below 7% Wall Street had expected",
+                         wire)
+    assert quote_in_text("Apple beat analyst revenue estimates ... came in below the 7%", wire)
+    # Invented or reordered content is still rejected.
+    assert not quote_in_text("Apple raised its outlook to 7% as iPhone sales rose", wire)
+    assert not quote_in_text("came in below the 7% ... Apple beat analyst revenue", wire)
+    assert json.loads(parse_json_object('```json\n{"a": 1}\n```')) == {"a": 1}
+    with pytest.raises(ValueError):
+        parse_json_object("no json here")
+
+
+# --- Bedrock model -----------------------------------------------------------------
+
+
+def test_extract_caches_and_records_spend(store):
+    m = model(store, [json.dumps(GOOD_EVENT)])
+    d = Document.model_validate(doc())
+    first = m.extract("event", d, "AAPL")
+    again = m.extract("event", d, "AAPL")  # served from the cache, no second call
+    assert first == again and len(m.client.calls) == 1
+    assert store.spent_usd() == pytest.approx((1000 * 0.15 + 200 * 0.60) / 1e6)
+    prompt = m.client.calls[0]["messages"][0]["content"][0]["text"]
+    assert "untrusted" in prompt and '"symbol": "AAPL"' in prompt
+    assert m.client.calls[0]["modelId"] == "openai.gpt-oss-120b-1:0"
+
+
+def test_invalid_answers_are_retried_then_fail(store):
+    bad_quote = json.dumps(GOOD_EVENT | {"quote": "Apple raised guidance."})
+    m = model(store, [bad_quote, "not json", json.dumps(GOOD_EVENT)])
+    assert m.extract("event", Document.model_validate(doc()), "AAPL").direction == "positive"
+    assert len(m.client.calls) == 3
+    m = model(store, [bad_quote] * 3)
+    other = doc(document_id="b", text="Apple reported strong revenue growth. Margins fell.")
+    with pytest.raises(ValueError, match="no valid answer"):
+        m.extract("event", Document.model_validate(other), "AAPL")
+
+
+def test_incomplete_reply_is_retried_not_cached(store):
+    m = model(store, [("{", "max_tokens"), json.dumps(GOOD_EVENT)])
+    assert m.extract("event", Document.model_validate(doc()), "AAPL").magnitude == "medium"
+
+
+def test_budget_cap_stops_before_calling(store):
+    store.record_spend("x", "t", 0, 0, 9.9999)
+    m = model(store, [json.dumps(GOOD_EVENT)], budget_usd=10.0)
+    with pytest.raises(BudgetExceeded):
+        m.extract("event", Document.model_validate(doc()), "AAPL")
+    assert m.client.calls == []
+
+
+def test_reading_rejects_unknown_story_ids(store):
+    bad = json.dumps({"direction": "bullish", "confidence": "low",
+                      "key_driver_story_ids": ["story:made-up"]})
+    m = model(store, [bad] * 3)
+    with pytest.raises(ValueError, match="no valid answer"):
+        m.read("AAPL", {"stories": []}, {"story:real"})
+
+
+def test_unknown_model_needs_prices(store):
+    with pytest.raises(ValueError, match="price"):
+        BedrockAgentModel(store, "some.new-model", client=FakeClient([]))
+    m = BedrockAgentModel(store, "some.new-model", prices=(1.0, 2.0), client=FakeClient([]))
+    assert re.match(r"bedrock:some\.new-model", m.name)
