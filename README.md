@@ -155,7 +155,7 @@ Per cutoff, `--out-dir/<YYYYMMDDTHHMMSSZ>/` contains nine files:
 - `trace.jsonl`: a local trace, one record per graph node run and per LLM call (stage,
   feature, stock, document, sample, order, duration, tokens, cost, cache hit, retries;
   never prompt or reply text). Summarise with `python scripts/trace_view.py <folder>`, or
-  `--gantt AAPL` for a mermaid timeline of one stock's calls. Nothing is sent to a hosted
+  its gantt option (e.g. for AAPL) for a mermaid timeline of one stock's calls. Nothing is sent to a hosted
   tracing service, because prompts contain licensed text.
 
 ## Collect real documents (ingestion only)
