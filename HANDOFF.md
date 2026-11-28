@@ -1,7 +1,7 @@
 # Handoff note (2026-11-28)
 
 Read `AGENTS.md` first (commands and project rules), then `docs/design.md` and
-`docs/data-provenance.md`. The approved plan is reproduced at the end of this note.
+`docs/data-provenance.md`.
 
 ## What we're building
 
