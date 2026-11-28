@@ -12,11 +12,13 @@ dependencies = ["langgraph>=1.0,<2", "pydantic>=2.9,<3", "boto3>=1.39,<2"]
 [project.optional-dependencies]
 collect = ["pypdf>=5,<7", "trafilatura>=2,<3"]
 dev = ["pytest>=8,<10", "ruff>=0.9,<1"]
+postgres = ["psycopg[binary]>=3.2,<4"]
 
 [project.scripts]
 market-sentiment = "market_sentiment.cli:main"
 market-sentiment-collect = "market_sentiment.collect.cli:main"
 market-sentiment-archive = "market_sentiment.collect.pull:main"
+market-sentiment-load-edmp = "market_sentiment.edmp:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/market_sentiment"]

@@ -21,9 +21,9 @@ perception, tracking change over time and estimating how much of the picture the
 analysed texts cover.
 
 Out of scope for the scoring pipeline: fetching data (collectors are separate commands,
-section 9), ETFs and broad macro ([later-etfs-and-macro.md](later-etfs-and-macro.md)), deciding how much each feature
-predicts returns ([weighing.md](weighing.md)), and loading into EDMP
-([ADR 0006](decisions/0006-defer-edmp-integration.md)).
+section 9) and loading into EDMP (a separate loader,
+[ADR 0017](decisions/0017-edmp-connection.md)), ETFs and broad macro ([later-etfs-and-macro.md](later-etfs-and-macro.md)), deciding how much each feature
+predicts returns ([weighing.md](weighing.md)).
 
 ## 2. Principles
 
@@ -110,6 +110,7 @@ Node by node, with the graph exactly as LangGraph compiles it:
 | `graph.py` | The LangGraph graph, the source subgraphs and the Fed macro branch |
 | `store.py` | SQLite: LLM cache, spend ledger, snapshot history |
 | `cli.py` | Runs one or more cutoffs (oldest first) and writes output files |
+| `edmp.py` | Loads run outputs into EDMP's PostgreSQL warehouse (`sql/` tables and opt-in view) |
 
 ## 4. What the agents measure
 
@@ -351,7 +352,9 @@ documents have their own subgraphs since `agents-v4`
 - Injection detection is a pattern list: it catches the obvious cases, not adversarial ones.
 - `magnitude` relies on the model following a size rubric. Check it against hand labels.
 - The real corpus (SEC, Fed, news, transcripts) is replay data: it demonstrates the system
-  but isn't backtest evidence. EDMP loading and the weighing harness are not built yet.
+  but isn't backtest evidence. The weighing harness is not built yet.
+- EDMP's universe is 15 ETFs, so only the Fed macro snapshot joins its training rows today;
+  stock snapshots need the stocks added on the EDMP side ([ADR 0017](decisions/0017-edmp-connection.md)).
 - The management, Q&A-pressure and Fed scales are uncalibrated assumptions, and the
   agents read each 6,000-character section on its own, so an answer split across two Q&A
   sections is judged in pieces.

@@ -51,7 +51,7 @@ flowchart LR
 | 2b | **Fed and transcript subgraphs** | Agents for FOMC text (stance, focus, guidance; a macro snapshot) and earnings calls (management tone, Q&A pressure). Their documents are collected already. | [roadmap.md, P2](roadmap.md#proof-of-concept-stage-now) |
 | 7 | **Hand-labelled evaluation set** | 100–200 labelled measurements (tooling built, see 7a), to measure per-field agreement of GPT-OSS-120B against Claude Haiku 4.5 and to tune prompts without touching returns. | [weighing.md, section 7](weighing.md#7-two-feedback-loops-kept-separate) |
 | 8 | **Weighing harness** | Decides how much each feature matters, using a model trained on point-in-time features in a nested walk-forward loop, with a lockbox, a trial log and fixed baselines. Probably lives in an upgraded EDMP. | [weighing.md](weighing.md) |
-| 9 | **EDMP integration** | A versioned table, loader and training view for agent snapshots: first as a PoC connection, for real use once the feature set is validated. | [roadmap.md, P4](roadmap.md#proof-of-concept-stage-now), [ADR 0006](decisions/0006-defer-edmp-integration.md) |
+| 9 | **EDMP for real use** | The PoC connection is built (tables, opt-in view, loader). Real use waits for validated features, and for the stocks to be added to EDMP's universe. | [ADR 0017](decisions/0017-edmp-connection.md), `edmp.py`, `sql/` |
 | 10 | **ETFs and macro** | ETF snapshots from constituents using point-in-time holdings and clusters. Macro sentiment beyond the Fed subgraph (2b) as a separate feature family. | [later-etfs-and-macro.md](later-etfs-and-macro.md) |
 
 ## Separate: the confabulation research

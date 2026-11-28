@@ -209,6 +209,29 @@ branch). Documents fetched now for past windows are `collection: "replay"` with
 `observed_at = published_at`; see [ADR 0016](docs/decisions/0016-replay-data-and-storage-split.md).
 Details of the EDGAR collector: [design.md section 9](docs/design.md#9-real-data-collection).
 
+## Load into EDMP
+
+`market-sentiment-load-edmp` loads a run's snapshots into an EDMP PostgreSQL warehouse
+([ADR 0017](docs/decisions/0017-edmp-connection.md)). Fed macro snapshots join every EDMP
+asset by date. Stock snapshots load only for symbols EDMP already has; the loader never
+creates assets.
+
+```bash
+pip install -e '.[postgres]'
+EDMP_DATABASE_URL=postgresql://user:pass@host/edmp market-sentiment-load-edmp --run-dir data/runs/poc --apply-schema --macro-only --pin
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--run-dir` | A scoring run's `--out-dir` (one subfolder per cutoff) |
+| `--dsn` | Connection string; default `EDMP_DATABASE_URL` |
+| `--apply-schema` | Create the sentiment tables and the opt-in view (`sql/`) first |
+| `--macro-only` | Load only the Fed snapshots (EDMP has none of the stocks yet) |
+| `--pin` | Pin the loaded model, rules and prompt version for the training view |
+
+Then query `analytics.v_training_dataset_with_sentiment`: EDMP's training rows plus the
+latest snapshot available at 16:00 New York time on each trading date.
+
 ## Evaluate against hand labels
 
 [eval/README.md](eval/README.md) has the labelling guide.

@@ -1,0 +1,170 @@
+"""`market-sentiment-load-edmp`: load run outputs into an EDMP PostgreSQL warehouse.
+
+- Macro (Fed) snapshots always load: they are keyed by time and join to every EDMP asset.
+- Stock snapshots load only for symbols EDMP already has in `staging.assets`. The loader
+  never creates assets: an unknown symbol stops the load (`--macro-only` skips stocks).
+- One transaction per call; rows are upserted on the full version key, so reloading the
+  same run is a no-op and different model, prompt or rules versions sit side by side.
+
+Requires the `postgres` extra (psycopg) and EDMP's schema plus `sql/001_agent_snapshots.sql`
+(apply it with `--apply-schema`). ADR 0017.
+"""
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+from .prompts import PROMPT_VERSION
+from .schemas import AgentSnapshot, MacroSnapshot
+
+SQL_DIR = Path(__file__).resolve().parents[2] / "sql"
+
+MACRO_SQL = """
+INSERT INTO analytics.macro_sentiment_snapshots (
+  symbol, as_of, window_hours, model, rules_version, prompt_version, schema_version,
+  document_count, stance_balance, statement_presser_gap, guidance_certainty_mean,
+  stance_change, replay_share, label_agreement_mean, snapshot)
+VALUES (%(symbol)s, %(as_of)s, %(window_hours)s, %(model)s, %(rules_version)s,
+        %(prompt_version)s, %(schema_version)s, %(document_count)s, %(stance_balance)s,
+        %(statement_presser_gap)s, %(guidance_certainty_mean)s, %(stance_change)s,
+        %(replay_share)s, %(label_agreement_mean)s, %(snapshot)s)
+ON CONFLICT (symbol, as_of, window_hours, model, rules_version, prompt_version)
+DO UPDATE SET snapshot = EXCLUDED.snapshot, loaded_at = now()
+"""
+
+STOCK_SQL = """
+INSERT INTO analytics.agent_sentiment_snapshots (
+  asset_id, as_of, window_hours, model, rules_version, prompt_version, schema_version,
+  document_count, tone_mean, fact_perception_gap, management_tone_mean, qa_pressure_mean,
+  retail_news_gap, off_target_news_share, replay_share, label_agreement_mean, sufficient,
+  snapshot)
+VALUES (%(asset_id)s, %(as_of)s, %(window_hours)s, %(model)s, %(rules_version)s,
+        %(prompt_version)s, %(schema_version)s, %(document_count)s, %(tone_mean)s,
+        %(fact_perception_gap)s, %(management_tone_mean)s, %(qa_pressure_mean)s,
+        %(retail_news_gap)s, %(off_target_news_share)s, %(replay_share)s,
+        %(label_agreement_mean)s, %(sufficient)s, %(snapshot)s)
+ON CONFLICT (asset_id, as_of, window_hours, model, rules_version, prompt_version)
+DO UPDATE SET snapshot = EXCLUDED.snapshot, loaded_at = now()
+"""
+
+
+def _prompt_version(folder: Path) -> str:
+    """The prompt version a cutoff folder was measured with (from its measurements)."""
+    for name in ("measurements.jsonl", "macro_measurements.jsonl"):
+        path = folder / name
+        if path.exists():
+            for line in path.read_text().splitlines():
+                if line.strip():
+                    return json.loads(line)["prompt_version"]
+    return PROMPT_VERSION
+
+
+def read_runs(run_dir: Path):
+    """Every snapshot under a run directory (one subfolder per cutoff), each with the
+    prompt version it was measured with: [(AgentSnapshot, pv)], [(MacroSnapshot, pv)]."""
+    stocks, macro = [], []
+    for folder in sorted(p for p in run_dir.iterdir() if p.is_dir()):
+        version = _prompt_version(folder)
+        for name, schema, out in (("snapshots.jsonl", AgentSnapshot, stocks),
+                                  ("macro_snapshots.jsonl", MacroSnapshot, macro)):
+            path = folder / name
+            if path.exists():
+                out += [(schema.model_validate_json(line), version)
+                        for line in path.read_text().splitlines() if line.strip()]
+    return stocks, macro
+
+
+def macro_row(snap: MacroSnapshot, prompt_version: str) -> dict:
+    data = snap.model_dump(mode="json")
+    return {k: data[k] for k in ("symbol", "as_of", "window_hours", "model", "rules_version",
+                                  "schema_version", "document_count", "stance_balance",
+                                  "statement_presser_gap", "guidance_certainty_mean",
+                                  "stance_change", "replay_share", "label_agreement_mean")} | {
+        "prompt_version": prompt_version, "snapshot": json.dumps(data, sort_keys=True)}
+
+
+def stock_row(snap: AgentSnapshot, asset_id: int, prompt_version: str) -> dict:
+    data = snap.model_dump(mode="json")
+    fields = ("as_of", "window_hours", "model", "schema_version", "document_count", "tone_mean",
+              "fact_perception_gap", "management_tone_mean", "qa_pressure_mean",
+              "retail_news_gap", "off_target_news_share", "replay_share",
+              "label_agreement_mean")
+    return {k: data[k] for k in fields} | {
+        "asset_id": asset_id, "rules_version": snap.coverage.rules_version,
+        "prompt_version": prompt_version, "sufficient": snap.coverage.sufficient,
+        "snapshot": json.dumps(data, sort_keys=True)}
+
+
+def load(conn, stocks: list[tuple[AgentSnapshot, str]], macro: list[tuple[MacroSnapshot, str]],
+         *, macro_only: bool = False) -> dict[str, int]:
+    """Load in one transaction. Raises ValueError, loading nothing, on unknown symbols."""
+    with conn.transaction(), conn.cursor() as cur:
+        assets = {}
+        if not macro_only and stocks:
+            symbols = sorted({snap.symbol for snap, _ in stocks})
+            cur.execute("SELECT symbol, asset_id FROM staging.assets WHERE symbol = ANY(%s)",
+                        (symbols,))
+            assets = dict(cur.fetchall())
+            unknown = sorted(set(symbols) - set(assets))
+            if unknown:
+                raise ValueError(
+                    f"symbols not in EDMP staging.assets: {', '.join(unknown)}. The loader "
+                    "never creates assets: add them to EDMP's config/assets.csv and reload "
+                    "EDMP, or pass --macro-only")
+        for snap, version in macro:
+            cur.execute(MACRO_SQL, macro_row(snap, version))
+        if not macro_only:
+            for snap, version in stocks:
+                cur.execute(STOCK_SQL, stock_row(snap, assets[snap.symbol], version))
+    return {"macro_snapshots": len(macro), "stock_snapshots": 0 if macro_only else len(stocks)}
+
+
+def pin(conn, model: str, rules_version: str, prompt_version: str, window_hours: int) -> None:
+    """Set the one snapshot version the training view uses."""
+    with conn.transaction(), conn.cursor() as cur:
+        cur.execute("DELETE FROM analytics.sentiment_feature_set")
+        cur.execute("INSERT INTO analytics.sentiment_feature_set VALUES (true, %s, %s, %s, %s)",
+                    (model, rules_version, prompt_version, window_hours))
+
+
+def apply_schema(conn) -> None:
+    for path in sorted(SQL_DIR.glob("*.sql")):
+        conn.execute(path.read_text())
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="Load sentiment snapshots into EDMP")
+    parser.add_argument("--run-dir", type=Path, required=True,
+                        help="A run's --out-dir (one subfolder per cutoff)")
+    parser.add_argument("--dsn", default=os.environ.get("EDMP_DATABASE_URL", ""),
+                        help="PostgreSQL connection string (default: EDMP_DATABASE_URL)")
+    parser.add_argument("--macro-only", action="store_true",
+                        help="Load only the Fed macro snapshots")
+    parser.add_argument("--apply-schema", action="store_true",
+                        help="Create the sentiment tables and the opt-in view first")
+    parser.add_argument("--pin", action="store_true",
+                        help="Pin the loaded version for the training view")
+    args = parser.parse_args(argv)
+    if not args.dsn:
+        parser.error("give --dsn or set EDMP_DATABASE_URL")
+    import psycopg  # optional dependency: pip install '.[postgres]'
+
+    stocks, macro = read_runs(args.run_dir)
+    with psycopg.connect(args.dsn) as conn:
+        if args.apply_schema:
+            apply_schema(conn)
+        try:
+            counts = load(conn, stocks, macro, macro_only=args.macro_only)
+        except ValueError as exc:
+            parser.exit(2, f"market-sentiment-load-edmp: {exc}\n")
+        if args.pin and (macro or stocks):
+            first, version = (macro or stocks)[-1]  # the latest cutoff's version
+            rules_version = getattr(first, "rules_version", None) or first.coverage.rules_version
+            pin(conn, first.model, rules_version, version, first.window_hours)
+    print(json.dumps(counts), file=sys.stdout)
+
+
+if __name__ == "__main__":
+    main()

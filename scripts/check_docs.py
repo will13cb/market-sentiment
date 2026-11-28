@@ -27,7 +27,8 @@ def doc_text() -> str:
     return "\n".join(path.read_text() for path in DOC_FILES if path.exists())
 
 
-CLI_FILES = [SRC / "cli.py", SRC / "collect" / "cli.py", SRC / "collect" / "pull.py"]
+CLI_FILES = [SRC / "cli.py", SRC / "collect" / "cli.py", SRC / "collect" / "pull.py",
+             SRC / "edmp.py"]
 
 
 def cli_flags() -> dict[str, list[str]]:

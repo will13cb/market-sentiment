@@ -11,7 +11,7 @@ decision changes, add a new record that supersedes the old one, and update
 | 0003 | [Remove the single-scorer pipeline](0003-remove-single-scorer-pipeline.md) | accepted |
 | 0004 | [SQLite store for cache, spend ledger and history](0004-sqlite-store.md) | accepted |
 | 0005 | [GPT-OSS-120B as the default model](0005-gpt-oss-120b-default.md) | accepted |
-| 0006 | [Defer EDMP integration; write files only](0006-defer-edmp-integration.md) | accepted for production use; the PoC connects early (roadmap P4, ADR 0017 planned) |
+| 0006 | [Defer EDMP integration; write files only](0006-defer-edmp-integration.md) | superseded by 0017 for the proof of concept; production use still deferred |
 | 0007 | [Ask order-sensitive questions in both orders](0007-ask-order-sensitive-questions-both-ways.md) | accepted, refined by 0013 |
 | 0008 | [Coverage measures and a sufficiency flag](0008-coverage-and-sufficiency.md) | accepted |
 | 0009 | [Accept near-verbatim quotes](0009-near-verbatim-quote-check.md) | accepted |
@@ -22,6 +22,7 @@ decision changes, add a new record that supersedes the old one, and update
 | 0014 | [Quarantine a failing step instead of stopping the run](0014-quarantine-policy.md) | accepted |
 | 0015 | [EDGAR 8-K collector, append-only archive branch, GitHub Actions schedule](0015-edgar-collector-and-archive.md) | accepted |
 | 0016 | [Replay data for past windows; public archive branch vs private S3](0016-replay-data-and-storage-split.md) | accepted |
+| 0017 | [Connect to EDMP: snapshot tables, an opt-in view, a loader that never creates assets](0017-edmp-connection.md) | accepted |
 | 0018 | [Fed and transcript subgraphs; peer and roundup relevance](0018-fed-and-transcript-subgraphs.md) | accepted; amends 0010's scoring scope |
 
 Template for a new record: copy any file, set the next number, and fill in **Status**
