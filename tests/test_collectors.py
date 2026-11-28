@@ -274,3 +274,87 @@ def test_forum_posts(tmp_path):
     assert counts == {"posts": 2}
     docs = [json.loads(x) for x in (tmp_path / "documents/2026-11-20.jsonl").read_text().splitlines()]
     assert docs[0]["source_type"] == "social" and docs[0]["engagement"] == 42
+
+
+# --- fixes found against the real corpus ---------------------------------------------------
+
+FOOL_PAGE = """Search for a company
+Top 10 Stocks to Buy Now
+CALL PARTICIPANTS
+Jane Doe — Chief Executive Officer
+TAKEAWAYS
+Revenue grew. (The site's own summary, not the call.)
+Full Conference Call Transcript
+Jane Doe: Good afternoon. We had a strong quarter. (Synthetic.)
+Jane Doe: We'll take your questions after these remarks.
+Operator: Our first question is from A. Analyst of Example Bank.
+A. Analyst: How are margins?
+Jane Doe: Stable.
+Operator: This concludes today's call.
+Read Next
+Nov 27, 2026 •By Someone
+An unrelated article title
+This article is a transcript of this conference call produced for The Motley Fool.
+"""
+
+
+def test_fool_page_keeps_only_the_call_and_splits_at_the_first_question():
+    parts = transcripts.split_transcript(FOOL_PAGE)
+    assert parts["prepared"].startswith("Jane Doe: Good afternoon")
+    assert "TAKEAWAYS" not in parts["prepared"] and "Search for" not in parts["prepared"]
+    assert "take your questions" in parts["prepared"]  # announcing Q&A is still prepared
+    assert parts["qa"].startswith("Operator: Our first question")
+    assert parts["qa"].endswith("This concludes today's call.")  # "Read Next" cut off
+
+
+def test_qa_handed_over_by_investor_relations():
+    page = ("Full Conference Call Transcript\nIR Head: Welcome. CEO remarks follow.\n"
+            "CEO: Great quarter.\nIR Head: Now we're going to go to questions from investors.\n"
+            "CEO: Answer.\nRead Next\n")
+    parts = transcripts.split_transcript(page)
+    assert parts["prepared"].endswith("CEO: Great quarter.")
+    assert parts["qa"].startswith("IR Head: Now we're going to go to questions")
+
+
+def test_retired_runs_are_skipped_by_seen_and_pull(tmp_path):
+    s3 = FakeS3()
+    S3Archive("b", client=s3, run_id="old").write("transcripts", Batch(documents=[doc(1)],
+                                                                       ids=["url1"]), NOW)
+    assert S3Archive("b", client=s3).seen("transcripts") == {"url1"}
+    S3Archive("b", client=s3, run_id="fix").retire("transcripts", ["old"], "parser fool-2")
+    archive = S3Archive("b", client=s3, run_id="new")
+    assert archive.seen("transcripts") == set()  # so the page is fetched again
+    archive.write("transcripts", Batch(documents=[doc(2)], ids=["url1"]), NOW)
+    pull_s3(S3Archive("b", client=s3), tmp_path)
+    rows = (tmp_path / "s3/transcripts/documents.jsonl").read_text().splitlines()
+    assert [json.loads(r)["document_id"] for r in rows] == ["d2"]
+    assert "old" in s3.objects["transcripts/retired/fix.txt"].decode()  # reason kept
+
+
+def test_windows_latest_results_per_quarter_and_overrides():
+    submissions = {"filings": {"recent": {
+        "form": ["8-K", "8-K", "8-K"],
+        "items": ["2.02", "2.02,9.01", "2.02"],
+        "filingDate": ["2026-10-21", "2026-10-02", "2026-07-22"],  # deliveries on Oct 2
+        "accessionNumber": ["q3", "deliveries", "q2"],
+    }}}
+    def eight_ks(rows):
+        return json.dumps({"filings": {"recent": {
+            "form": ["8-K"] * len(rows), "items": ["2.02"] * len(rows),
+            "filingDate": [r[0] for r in rows], "accessionNumber": [r[1] for r in rows]}}}).encode()
+
+    sec = FakeHttp({
+        "https://data.sec.gov/submissions/CIK0001318605.json": json.dumps(submissions).encode(),
+        # re-registered issuer: new CIK has the recent results, the old one the earlier ones
+        "https://data.sec.gov/submissions/CIK0002115436.json": eight_ks([("2026-10-30", "new-q3"),
+                                                                         ("2026-07-31", "new-q2")]),
+        "https://data.sec.gov/submissions/CIK0000034088.json": eight_ks([("2026-05-01", "old-q1")]),
+    })
+    universe = [{"ticker": "TSLA", "cik": 1318605},
+                {"ticker": "XOM", "cik": 2115436, "former_ciks": [34088]},
+                {"ticker": "ZZZ", "cik": 1, "earnings_dates": ["2026-05-01", "2026-10-30"]}]
+    result = windows.build(universe, sec, FakeHttp({fed.CALENDAR: CALENDAR}), now=lambda: NOW)
+    assert [w["accession"] for w in result["earnings"]["TSLA"]] == ["q3", "q2"]
+    assert [w["accession"] for w in result["earnings"]["XOM"]] == ["new-q3", "new-q2"]
+    assert [w["event_date"] for w in result["earnings"]["ZZZ"]] == ["2026-10-30", "2026-05-01"]
+    assert "CIK0000000001" not in " ".join(sec.calls)  # override: EDGAR not consulted

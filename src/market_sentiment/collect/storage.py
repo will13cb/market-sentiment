@@ -88,10 +88,33 @@ class S3Archive:
     def _read(self, key: str) -> str:
         return self.client.get_object(Bucket=self.bucket, Key=key)["Body"].read().decode()
 
+    @staticmethod
+    def run_of(key: str) -> str:
+        """`news/documents/20261128T180641Z-0003.jsonl` -> `20261128T180641Z`."""
+        return key.rsplit("/", 1)[-1].rsplit("-", 1)[0]
+
+    def retired(self, source: str) -> set[str]:
+        """Runs marked as superseded (append-only markers under `<source>/retired/`)."""
+        return {
+            line.split()[0]
+            for key in self._keys(f"{source}/retired/")
+            for line in self._read(key).splitlines()
+            if line.strip()
+        }
+
+    def retire(self, source: str, runs: list[str], reason: str) -> None:
+        """Mark earlier runs as superseded. Nothing is deleted or overwritten: pull and
+        seen() skip retired runs, and the marker records why."""
+        body = "".join(f"{run} {reason}\n" for run in runs)
+        self.client.put_object(Bucket=self.bucket, Key=f"{source}/retired/{self.run_id}.txt",
+                               Body=body.encode(), IfNoneMatch="*")
+
     def seen(self, source: str) -> set[str]:
+        retired = self.retired(source)
         return {
             line.strip()
             for key in self._keys(f"{source}/index/")
+            if self.run_of(key) not in retired
             for line in self._read(key).splitlines()
             if line.strip()
         }
@@ -113,9 +136,14 @@ class S3Archive:
     def read_lines(self, kind: str) -> dict[str, list[str]]:
         """All lines of one kind ("documents" or "events"), grouped by source."""
         out: dict[str, list[str]] = {}
+        retired: dict[str, set[str]] = {}
         for key in self._keys(""):
             parts = key.split("/")
             if len(parts) == 3 and parts[1] == kind:
+                if parts[0] not in retired:
+                    retired[parts[0]] = self.retired(parts[0])
+                if self.run_of(key) in retired[parts[0]]:
+                    continue
                 out.setdefault(parts[0], []).extend(
                     line for line in self._read(key).splitlines() if line.strip()
                 )

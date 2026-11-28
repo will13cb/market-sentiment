@@ -21,9 +21,21 @@ from .storage import Batch
 from .text import split_sections
 
 EASTERN = ZoneInfo("America/New_York")
+PARSER_VERSION = "fool-2"  # bump when extraction changes; retire the old runs (ADR 0016)
 QA_HEADING = re.compile(r"^\s*(Questions?\s*(?:&|and)\s*Answers?)\s*:?\s*$", re.I | re.M)
 PREPARED_HEADING = re.compile(r"^\s*Prepared\s+Remarks\s*:?\s*$", re.I | re.M)
 END_HEADING = re.compile(r"^\s*(Call\s+participants|Duration:)\s*:?", re.I | re.M)
+# Fool pages: navigation, then the site's own summary (takeaways, risks, glossary), then
+# the transcript after this line, then a disclaimer. Only the transcript is the call.
+BODY_START = re.compile(r"^\s*Full Conference Call Transcript\s*$", re.I | re.M)
+BODY_END = re.compile(r"^\s*(Read Next|This article is a transcript of this conference call)",
+                      re.I | re.M)
+# Without a heading, Q&A starts where the operator calls the first question, or else where
+# any speaker (for example investor relations) hands over to questions.
+QA_OPERATOR = re.compile(r"^\s*Operator\s*:.*\b(first|next)\s+question", re.I | re.M)
+QA_SPEAKER = re.compile(
+    r"^\s*[^:\n]{2,40}:.*\b(first question|next question|go to questions|turn to questions)",
+    re.I | re.M)
 CALL_TIME = re.compile(
     r"([A-Z][a-z]{2,8})\.? (\d{1,2}), (\d{4}),? (?:at )?(\d{1,2}):(\d{2}) ?([ap])\.?m\.? ET")
 
@@ -52,15 +64,32 @@ def call_time(text: str, fallback_date: str | None) -> datetime:
     raise ValueError("no call date found; add YYYY-MM-DD after the URL")
 
 
+def transcript_body(text: str) -> str:
+    """The call itself: between Fool's "Full Conference Call Transcript" line and its
+    closing disclaimer, when the page has them; otherwise the whole text."""
+    start = BODY_START.search(text)
+    if start:
+        text = text[start.end():]
+        end = BODY_END.search(text)
+        text = text[: end.start()] if end else text
+    return text.strip()
+
+
 def split_transcript(text: str) -> dict[str, str]:
-    """{"prepared": ..., "qa": ...} using the page's section headings when present."""
+    """{"prepared": ..., "qa": ...} using the page's section headings when present, else
+    the operator's first-question line."""
+    text = transcript_body(text)
     end = END_HEADING.search(text)
-    qa = QA_HEADING.search(text)
+    qa = QA_HEADING.search(text) or QA_OPERATOR.search(text) or QA_SPEAKER.search(text)
+    if qa and qa.re is not QA_HEADING:  # keep the operator's line with the Q&A
+        qa_start, qa_end = qa.start(), qa.start()
+    elif qa:
+        qa_start, qa_end = qa.start(), qa.end()
     prepared = PREPARED_HEADING.search(text)
-    start = prepared.end() if prepared else 0
+    start = prepared.end() if prepared and (not qa or prepared.end() <= qa_start) else 0
     if qa:
-        stop = end.start() if end and end.start() > qa.end() else len(text)
-        return {"prepared": text[start:qa.start()].strip(), "qa": text[qa.end():stop].strip()}
+        stop = end.start() if end and end.start() > qa_end else len(text)
+        return {"prepared": text[start:qa_start].strip(), "qa": text[qa_end:stop].strip()}
     return {"prepared": text[start:].strip(), "qa": ""}
 
 
@@ -104,6 +133,7 @@ def collect(rows: list[dict], archive, web, *, delay: float = 10.0,
         archive.write("transcripts", Batch(
             raw=[{"source_id": row["url"], "ticker": row["ticker"],
                   "fetched_at": fetched_at.isoformat(), "sections": len(documents),
+                  "parser": PARSER_VERSION,
                   "sha256": hashlib.sha256(body).hexdigest()}],
             documents=documents, ids=[row["url"]],
         ), fetched_at)

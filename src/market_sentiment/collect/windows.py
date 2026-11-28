@@ -1,7 +1,12 @@
 """Event windows for the proof of concept, derived from official records.
 
 - Earnings: the last `seasons` 8-K filings with Item 2.02 per company (SEC EDGAR), each
-  giving a window from EARNINGS_BEFORE days before to EARNINGS_AFTER days after.
+  giving a window from EARNINGS_BEFORE days before to EARNINGS_AFTER days after. Only the
+  latest Item 2.02 filing per calendar quarter counts, so an earlier same-quarter release
+  (Tesla's deliveries numbers, for example) doesn't take the place of the results.
+  Filings under every CIK of the company are used (`former_ciks`: ExxonMobil re-registered
+  as ExxonMobil Holdings Corp. in 2026). A company can also list `earnings_dates` in the
+  universe file instead, as a transparent manual override.
 - FOMC: the last `meetings` decision dates (Fed calendar), FOMC_BEFORE/AFTER around them.
 
 The result is saved as `windows.json` in the public archive so every collector, and every
@@ -12,7 +17,7 @@ import json
 from datetime import UTC, date, datetime, timedelta
 from typing import Callable
 
-from .edgar import SEC_SUBMISSIONS
+from .edgar import SEC_SUBMISSIONS, company_ciks
 from .fed import CALENDAR, parse_calendar
 
 EARNINGS_BEFORE, EARNINGS_AFTER = 2, 5
@@ -28,18 +33,32 @@ def build(universe: list[dict], sec_http, fed_http, *, seasons: int = 2, meeting
           now: Callable[[], datetime] = lambda: datetime.now(UTC)) -> dict:
     earnings = {}
     for company in universe:
-        ticker, cik = company["ticker"].upper(), int(company["cik"])
-        recent = json.loads(sec_http.get(f"{SEC_SUBMISSIONS}/CIK{cik:010d}.json"))
-        recent = recent["filings"]["recent"]
-        rows = [
-            (recent["filingDate"][i], recent["accessionNumber"][i])
-            for i, form in enumerate(recent["form"])
-            if form == "8-K" and "2.02" in (recent.get("items", [""] * len(recent["form"]))[i] or "")
-        ]
+        ticker = company["ticker"].upper()
+        if company.get("earnings_dates"):
+            earnings[ticker] = [
+                {"event_date": day, "accession": None, "source": "universe override"}
+                | _window(date.fromisoformat(day), EARNINGS_BEFORE, EARNINGS_AFTER)
+                for day in sorted(company["earnings_dates"], reverse=True)[:seasons]
+            ]
+            continue
+        rows = []
+        for cik in company_ciks(company):
+            recent = json.loads(sec_http.get(f"{SEC_SUBMISSIONS}/CIK{cik:010d}.json"))
+            recent = recent["filings"]["recent"]
+            items = recent.get("items", [""] * len(recent["form"]))
+            rows += [
+                (recent["filingDate"][i], recent["accessionNumber"][i])
+                for i, form in enumerate(recent["form"])
+                if form == "8-K" and "2.02" in (items[i] or "")
+            ]
+        latest_per_quarter: dict[tuple[int, int], tuple[str, str]] = {}
+        for filed, accession in sorted(rows):
+            day = date.fromisoformat(filed)
+            latest_per_quarter[(day.year, (day.month - 1) // 3)] = (filed, accession)
         earnings[ticker] = [
             {"event_date": filed, "accession": accession}
             | _window(date.fromisoformat(filed), EARNINGS_BEFORE, EARNINGS_AFTER)
-            for filed, accession in sorted(rows, reverse=True)[:seasons]
+            for filed, accession in sorted(latest_per_quarter.values(), reverse=True)[:seasons]
         ]
     calendar = parse_calendar(fed_http.get(CALENDAR).decode("utf-8", "replace"))
     today = now().date()

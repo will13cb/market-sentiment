@@ -269,13 +269,16 @@ archive. It is standard library only, with no LLM calls and no cost.
 [data-provenance.md](data-provenance.md)) adds four collectors, each run on its own
 (`market-sentiment-collect windows|fed|news|transcripts|forum`), never inside scoring:
 
-- **Windows:** the last 2 earnings 8-Ks per stock (−2/+5 days) and the last 4 FOMC
-  meetings (−1/+2 days), in `windows.json`; every collector reads the same windows.
+- **Windows:** the last 2 earnings 8-Ks per stock (−2/+5 days; the latest Item 2.02 per
+  quarter, across all of a company's CIKs) and the last 4 FOMC meetings (−1/+2 days), in
+  `windows.json`; every collector reads the same windows.
 - **Fed:** statement, press-conference PDF and minutes per meeting (symbol `FED`).
 - **News:** Finnhub company news per stock and window, full article text via trafilatura,
   headline + summary (`text_kind: summary`) when the page can't be read.
-- **Transcripts:** a short list of pages fetched once, or pasted files; split into prepared
-  remarks and Q&A sections.
+- **Transcripts:** a short list of pages fetched once, or pasted files; only the call text
+  is kept (no site summary), split into prepared remarks and Q&A sections.
+- **Corrections:** a bad S3 run is retired with an append-only marker, never deleted;
+  pull and deduplication skip it.
 - **Forum (optional):** Reddit posts via Arctic Shift.
 - **Storage split:** public-domain text (SEC, Fed) on the `archive` branch; licensed text
   in the private S3 bucket `amzn-s3-ns-bucket7`, one immutable object per run

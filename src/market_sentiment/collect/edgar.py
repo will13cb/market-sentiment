@@ -209,6 +209,13 @@ def _absolute(href: str) -> str:
 Window = tuple[datetime, datetime]  # inclusive date range, UTC midnight bounds
 
 
+def company_ciks(company: dict) -> list[int]:
+    """The company's CIK, then any `former_ciks`. A company that re-registers (ExxonMobil
+    moved its filings to ExxonMobil Holdings Corp. in 2026) files under a new CIK, so both
+    are read."""
+    return [int(company["cik"]), *(int(k) for k in company.get("former_ciks", []))]
+
+
 def collect(
     universe: list[dict],
     archive,
@@ -227,8 +234,8 @@ def collect(
     """
     seen = archive.seen("edgar")
     counts = {"filings": 0, "documents": 0, "skipped": 0}
-    for company in universe:
-        ticker, cik = company["ticker"].upper(), int(company["cik"])
+    for company, cik in ((c, k) for c in universe for k in company_ciks(c)):
+        ticker = company["ticker"].upper()
         if windows is not None and not windows.get(ticker):
             continue
         submissions = json.loads(http.get(f"{SEC_SUBMISSIONS}/CIK{cik:010d}.json"))

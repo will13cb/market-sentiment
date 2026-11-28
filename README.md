@@ -145,6 +145,7 @@ where it is stored and how its timestamps are set: **[docs/data-provenance.md](d
 | `news` | Finnhub company news, full article text | `s3://$ARCHIVE_BUCKET` |
 | `transcripts` | earnings-call transcripts from `--list` or `--from-dir` | `s3://$ARCHIVE_BUCKET` |
 | `forum` | Reddit posts via Arctic Shift (optional) | `s3://$ARCHIVE_BUCKET` |
+| `retire` | mark earlier S3 runs of a source as superseded (nothing is deleted) | `s3://$ARCHIVE_BUCKET` |
 
 ```bash
 pip install -e '.[collect]'
@@ -167,6 +168,9 @@ FINNHUB_API_KEY=... market-sentiment-collect news --windows archive/windows.json
 | `--live` | news | off | Mark as live (`observed_at` = fetch time) instead of replay |
 | `--list` | transcripts | | Lines `TICKER URL [YYYY-MM-DD]`, e.g. `config/transcripts.txt` |
 | `--from-dir` | transcripts | | Pasted files `TICKER_YYYY-MM-DD.txt` or `.html` |
+| `--retire-source` | retire | | `news`, `transcripts` or `forum` |
+| `--runs` | retire | | Run IDs to mark superseded (the timestamp in the S3 object names, e.g. `20261128T181240Z`) |
+| `--reason` | retire | | Why, recorded in the marker |
 
 Environment: `SEC_USER_AGENT` (EDGAR and windows), `FINNHUB_API_KEY` (news), and for S3
 `ARCHIVE_BUCKET` (default `amzn-s3-ns-bucket7`), `ARCHIVE_AWS_ACCESS_KEY_ID`,

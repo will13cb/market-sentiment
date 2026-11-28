@@ -9,7 +9,8 @@
     {"ticker": "META", "cik": 1326801, "name": "Meta Platforms Inc.", "aliases": ["meta", "facebook"]},
     {"ticker": "TSLA", "cik": 1318605, "name": "Tesla Inc.", "aliases": ["tesla"]},
     {"ticker": "JPM", "cik": 19617, "name": "JPMorgan Chase & Co.", "aliases": ["jpmorgan", "jp morgan"]},
-    {"ticker": "XOM", "cik": 34088, "name": "Exxon Mobil Corp.", "aliases": ["exxon", "exxonmobil"]},
+    {"ticker": "XOM", "cik": 2115436, "former_ciks": [34088], "name": "ExxonMobil Holdings Corp.", "aliases": ["exxon", "exxonmobil"],
+     "note": "ExxonMobil files as ExxonMobil Holdings Corp. since 2026; the old Exxon Mobil Corp. CIK is kept for earlier filings"},
     {"ticker": "UNH", "cik": 731766, "name": "UnitedHealth Group Inc.", "aliases": ["unitedhealth"]}
   ]
 }

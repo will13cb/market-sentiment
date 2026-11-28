@@ -99,7 +99,21 @@ def main(argv: list[str] | None = None) -> None:
     r.add_argument("--tickers", nargs="+")
     r.add_argument("--per-window", type=int, default=10)
 
+    x = sub.add_parser("retire", help="Mark earlier S3 runs of a source as superseded "
+                                      "(append-only marker; nothing is deleted)")
+    x.add_argument("--archive", default=_licensed_target(), help="s3://bucket")
+    x.add_argument("--retire-source", required=True, choices=sorted(LICENSED))
+    x.add_argument("--runs", nargs="+", required=True, help="Run IDs, e.g. 20261128T181240Z")
+    x.add_argument("--reason", required=True)
+
     args = parser.parse_args(argv)
+    if args.source == "retire":
+        archive = open_archive(args.archive)
+        if not hasattr(archive, "retire"):
+            raise SystemExit("market-sentiment-collect: retire works on s3:// archives only")
+        archive.retire(args.retire_source, args.runs, args.reason.replace("\n", " "))
+        print(json.dumps({"retired": args.runs, "source": args.retire_source}))
+        return
     _check_target(args.source, args.archive)
     log = lambda line: print(line, file=sys.stderr)  # noqa: E731
     try:

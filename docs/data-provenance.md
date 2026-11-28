@@ -67,7 +67,14 @@ scheduled `collect-edgar` workflow keeps collecting live filings every 2 hours o
 
 Derived, not fetched text. For each stock, the last `--seasons` (2) earnings 8-Ks
 (Item 2.02) from EDGAR give an **earnings window from 2 days before to 5 days after** the
-filing date. The Fed calendar page gives the last `--meetings` (4) FOMC decision dates,
+filing date. Two rules keep these the actual results releases:
+
+- **One per calendar quarter, the latest.** Tesla also files its deliveries numbers under
+  Item 2.02 (Oct 2 before the Oct 21 results), and these would otherwise push out the
+  previous quarter's results.
+- **Every CIK of the company.** ExxonMobil files as ExxonMobil Holdings Corp. since 2026,
+  so `config/universe.json` lists the new CIK with the old one in `former_ciks`. A company
+  can also list `earnings_dates` as a transparent manual override. The Fed calendar page gives the last `--meetings` (4) FOMC decision dates,
 with a window from 1 day before to 2 days after. Written to `archive/windows.json` so every
 later collector reads the same windows.
 
@@ -106,6 +113,12 @@ an agent reads. A missing PDF is skipped and logged, not fatal.
 
 Document ID `finnhub:<id>`; `source` is Finnhub's publisher name.
 
+Finnhub's `related` field tags every ticker a story mentions, so market roundups ("Top Dow
+movers") and peer stories (Valero, Chevron under XOM) come through. They are not filtered at
+ingestion on purpose: deciding what a document is about is an agent's job (the relevance
+specialist), and the share of such documents is itself a measure of how noisy the vendor's
+tagging is. First corpus: 168 of 299 articles with full text, 131 headline + summary.
+
 ### Earnings-call transcripts (`transcripts`)
 
 - `config/transcripts.txt` lists about 20 pages (`TICKER URL [YYYY-MM-DD]`). Each is
@@ -115,7 +128,14 @@ Document ID `finnhub:<id>`; `source` is Finnhub's publisher name.
 - Each transcript is split into prepared remarks and Q&A, then into sections
   (`fool:AAPL:2026-10-30:qa-2`), all sharing the event `call:<ticker>:<date>`.
 - `published_at` is the call time printed on the page (for example "5:00 p.m. ET"), or
-  17:00 ET on the given date when the page has none.
+  17:00 ET on the given date when the page has none. The page's own date wins over the
+  date in the list.
+- **Only the call is kept.** Fool pages carry site navigation, an editorial summary
+  ("Takeaways", "Risks", a glossary, partly written by an LLM) and "Read Next" links. The
+  collector keeps the text between "Full Conference Call Transcript" and "Read Next" or the
+  closing disclaimer, so the agents read management's and analysts' words, not the site's
+  summary of them. Q&A starts at the operator's first-question line, or where investor
+  relations hands over to questions (Tesla). Parser version: `fool-2`.
 
 ### Reddit via Arctic Shift (`forum`, optional)
 
@@ -148,6 +168,21 @@ amzn-s3-ns-bucket7/
 
 Every object is written once with `If-None-Match: *`, so a run can never overwrite an
 earlier one; "already collected" comes from listing the `index/` prefix.
+
+**Fixing a bad run without deleting anything:** `market-sentiment-collect retire
+--retire-source transcripts --runs 20261128T181240Z --reason "..."` writes a marker under
+`<source>/retired/`. `pull` and "already collected" then skip that run, so the next
+collector run fetches the pages again with the fixed parser. The old objects stay, with
+the reason, for audit. In Actions: collect → source `retire`.
+
+**Known corrections so far:**
+
+| Source | Retired run | Reason |
+| --- | --- | --- |
+| transcripts | `20261128T181240Z` | parser `fool-1` kept site navigation and Fool's editorial summary, and found no Q&A split |
+
+Documents collected for the wrong TSLA and XOM windows before the windows fix stay in the
+news archive; scoring reads `windows.json`, so they are simply outside every window.
 
 | Who | Key | Permissions | Where it lives |
 | --- | --- | --- | --- |

@@ -29,6 +29,10 @@ owner wants full article text stored, and wants ingestion runnable without scori
 - **Keys.** A write-scoped key for GitHub Actions (repository secrets) and a read-only key
   for the scoring session (environment variables), separate from the Bedrock `AWS_*`
   variables.
+- **Corrections are append-only too.** A run found to be wrong is retired with a marker
+  object (`<source>/retired/<run>.txt`, with the reason); pull and "already collected" skip
+  it, and the source is collected again. Nothing is deleted, so the history of what was
+  collected, and why it was replaced, stays auditable.
 - **Ingestion is separate.** Each source is its own `market-sentiment-collect` subcommand
   and its own `collect` workflow dispatch; none of them call an LLM or run the pipeline.
   `market-sentiment-archive pull` brings both stores into `data/archive/` for scoring.
