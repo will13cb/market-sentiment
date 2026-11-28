@@ -40,6 +40,13 @@ or for storing and redistributing text.
 - **Rules:** at most **10 requests per second** across all your machines, and automated
   clients must send a **User-Agent header naming the organisation and a contact
   email**. Use a project-specific address, not a personal one in shared code.
+- **Implemented** as `market-sentiment-collect edgar` (8-K and 8-K/A only, for now):
+  - It reads `data.sec.gov/submissions/CIK##########.json` for each company, then each new
+    filing's index page `…/<accession>-index.htm`, which gives the official "Accepted"
+    time (Eastern) and the document types used to find `EX-99` press-release exhibits.
+  - It doesn't use the submissions JSON's `acceptanceDateTime` for timestamps, because its
+    timezone labelling is ambiguous; the value is kept in provenance for comparison.
+  - See [design.md, section 9](design.md#9-real-data-collection-edgar).
 - Sources: [Accessing EDGAR data](https://www.sec.gov/os/accessing-edgar-data),
   [Developer resources](https://www.sec.gov/developer), [data.sec.gov](https://data.sec.gov/).
 

@@ -348,6 +348,13 @@ def snapshot(
         new_event_types=sorted(set(by_type) - set(previous.event_type_counts))
         if previous
         else None,
+        quarantined_count=0,  # set by the graph's finalize step, which sees every stage
+        label_agreement_mean=_r(mean(v for m in mine for v in m.agreement.values()))
+        if any(m.agreement for m in mine)
+        else None,
+        low_agreement_share=_share(
+            mine, lambda m: any(v < rules.LOW_AGREEMENT for v in m.agreement.values())
+        ),
         coverage=coverage(symbol, stories, measurements, known_events, as_of, window_hours),
         reading=None,
         reading_order_stable=None,

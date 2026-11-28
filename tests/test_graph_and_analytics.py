@@ -60,8 +60,8 @@ def grouped(ms, groups, symbol="AAPL"):
     return stories_from_groups(ms, [decision])
 
 
-def run(model=None, as_of=DAY1, documents=None, history=()):
-    return build_graph(model or StubAgentModel()).invoke(
+def run(model=None, as_of=DAY1, documents=None, history=(), samples=1, strict=False):
+    return build_graph(model or StubAgentModel(), samples=samples, strict=strict).invoke(
         {"documents": documents if documents is not None else load("documents.jsonl"),
          "events": load("events.jsonl"), "as_of": as_of, "window_hours": 24,
          "symbols": ["AAPL", "MSFT", "NVDA"], "history": list(history)}
@@ -214,15 +214,15 @@ def test_injection_and_factual_rules():
 class OrderSensitive(StubAgentModel):
     """Answers differently depending on the order of inputs."""
 
-    def group(self, symbol, documents, together):
+    def group(self, symbol, documents, together, sample=0):
         # Groups by position: the answer changes when the order changes.
         ids = [d.document_id for d in documents]
         return StoryGrouping(stories=[ids[:2], ids[2:]] if len(ids) > 2 else [ids])
 
-    def relate(self, symbol, earlier, later, later_first):
+    def relate(self, symbol, earlier, later, later_first, sample=0):
         return RelationLabel(relation="contradicts" if later_first else "confirms")
 
-    def read(self, symbol, payload, story_ids):
+    def read(self, symbol, payload, story_ids, sample=0):
         first = payload["stories"][0]["story_id"]
         direction = "bullish" if first == min(story_ids) else "bearish"
         return Reading(direction=direction, confidence="low", key_driver_story_ids=[first])
@@ -243,6 +243,8 @@ def test_order_sensitive_answers_are_not_trusted():
     assert llm_relations and all(r.relation == "uncertain" for r in llm_relations)
     multi = [s for s in result["results"] if s.story_count > 1]
     assert multi and all(s.reading is None and s.reading_order_stable is False for s in multi)
+    # One sample per order can't separate an order effect from noise.
+    assert all(s.reading_order_check == "undetermined" for s in multi)
 
 
 def test_no_eligible_documents_still_produces_empty_snapshots():

@@ -122,6 +122,9 @@ class Measurement(_Strict):
     integrity: IntegrityFeatures | None
     relevance: RelevanceFeatures
     tone: float = Field(ge=-1, le=1)
+    # Per label, the share of repeated samples that gave the majority answer, e.g.
+    # {"event.direction": 0.67}. All 1.0 with one sample.
+    agreement: dict[str, float] = Field(default_factory=dict)
 
 
 class HardLink(_Strict):
@@ -132,18 +135,37 @@ class HardLink(_Strict):
     method: Literal["shared_event_id", "identical_text"]
 
 
+# Outcome of asking an order-sensitive question in both orders, k samples each:
+# "stable": the two orders' majority answers agree.
+# "order_effect": they disagree, and each order's own samples were unanimous.
+# "noise": they disagree, and the samples within an order disagreed too.
+# "undetermined": they disagree, but with one sample per order the cause can't be told.
+OrderCheck = Literal["stable", "order_effect", "noise", "undetermined"]
+
+
+class Quarantine(_Strict):
+    """A step that gave no valid answer after retries; the run continued without it."""
+
+    stage: Literal["extract", "validate", "group", "relate", "read"]
+    symbol: str
+    document_ids: list[str]
+    feature: str | None = None
+    error: str
+
+
 class GroupingDecision(_Strict):
     """How one symbol's documents were grouped into stories, for audit."""
 
     symbol: str
     document_ids: list[str]
     hard_links: list[HardLink]
-    method: Literal["single_document", "llm_both_orders"]
+    method: Literal["single_document", "llm_both_orders", "failed"]
     forward: list[list[str]] | None
     backward: list[list[str]] | None
     # True if both orders gave the same grouping. If not, documents stay together only
-    # where both orders put them together.
+    # where both orders put them together. A failed grouping keeps every document apart.
     stable: bool | None
+    order_check: OrderCheck | None = None
     final: list[list[str]]
 
 
@@ -152,7 +174,8 @@ class Relation(_Strict):
     anchor_id: str
     other_id: str
     relation: Literal["confirms", "contradicts", "adds_new", "repeats", "unrelated", "uncertain"]
-    method: Literal["identical_text", "llm_both_orders"]
+    method: Literal["identical_text", "llm_both_orders", "failed"]
+    order_check: OrderCheck | None = None
 
 
 class Story(_Strict):
@@ -182,7 +205,7 @@ class Coverage(_Strict):
 
 
 class AgentSnapshot(_Strict):
-    schema_version: Literal["agents-2"] = "agents-2"
+    schema_version: Literal["agents-3"] = "agents-3"
     symbol: str
     as_of: datetime
     window_hours: int
@@ -213,6 +236,10 @@ class AgentSnapshot(_Strict):
     document_count_change: int | None
     attention_change: int | None
     new_event_types: list[str] | None
+    quarantined_count: int
+    label_agreement_mean: float | None
+    low_agreement_share: float | None
     coverage: Coverage
     reading: Reading | None
     reading_order_stable: bool | None
+    reading_order_check: OrderCheck | None = None

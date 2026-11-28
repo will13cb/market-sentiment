@@ -12,7 +12,9 @@ prepare (code)
   -> read (LLM, both orders) per symbol
   -> finalize (code)
 
-The graph does no file I/O. LLM calls go through the injected AgentModel.
+The graph does no file I/O. LLM calls go through the injected AgentModel, wrapped in a
+SampledModel (repeated samples, majority labels, both-orders checks). A step with no valid
+answer after retries is quarantined and the run continues, unless `strict` is set.
 """
 
 import hashlib
@@ -24,7 +26,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Send
 
 from . import analytics, rules
-from .llm import AgentModel, quote_in_text
+from .llm import AgentModel, SampledModel, quote_in_text
 from .models import Document, KnownEvent
 from .prompts import PROMPT_VERSION
 from .schemas import (
@@ -32,7 +34,7 @@ from .schemas import (
     AgentSnapshot,
     GroupingDecision,
     Measurement,
-    Reading,
+    Quarantine,
     Relation,
     Story,
 )
@@ -55,42 +57,69 @@ class GraphState(TypedDict, total=False):
     relations: Annotated[list[Relation], operator.add]
     snapshots: list[AgentSnapshot]
     readings: Annotated[list[dict], operator.add]
+    quarantined: Annotated[list[Quarantine], operator.add]
     results: list[AgentSnapshot]
 
 
 class SourceState(TypedDict, total=False):
     document: Document
     symbol: str
-    event: object
-    fact: object
-    crowd: object
-    relevance: object
-    integrity: object
+    outputs: Annotated[list[tuple], operator.add]  # (feature, labels, agreement)
+    errors: Annotated[list[tuple], operator.add]  # (feature, message)
     measurements: Annotated[list[Measurement], operator.add]
+    quarantined: Annotated[list[Quarantine], operator.add]
 
 
 def _sha256(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def build_source_subgraph(source_type: str, model: AgentModel):
+def _error(exc: Exception) -> str:
+    return str(exc)[:500]
+
+
+def build_source_subgraph(source_type: str, model: SampledModel, strict: bool = False):
     """Feature specialists for one source type, in parallel, then deterministic validation."""
     features = SOURCE_FEATURES[source_type]
 
     def specialist(feature: str):
         def run(state: SourceState):
-            return {feature: model.extract(feature, state["document"], state["symbol"])}
+            try:
+                labelled = model.extract(feature, state["document"], state["symbol"])
+            except ValueError as exc:
+                if strict:
+                    raise
+                return {"errors": [(feature, _error(exc))]}
+            return {"outputs": [(feature, labelled.value, labelled.agreement)]}
 
         return run
 
     def validate(state: SourceState):
         document, symbol = state["document"], state["symbol"]
-        outputs = {feature: state.get(feature) for feature in features}
-        for feature, output in outputs.items():
-            if output is None:
-                raise ValueError(f"{feature} missing for {document.document_id}")
-            if output.quote is not None and not quote_in_text(output.quote, document.text):
-                raise ValueError(f"{feature} quote not found in {document.document_id}")
+        outputs = {feature: value for feature, value, _ in state.get("outputs", [])}
+        agreement = {k: v for _, _, a in state.get("outputs", []) for k, v in a.items()}
+        errors = list(state.get("errors", []))
+        stage = "extract" if errors else "validate"
+        for feature in features:
+            output = outputs.get(feature)
+            if output is None and not any(f == feature for f, _ in errors):
+                errors.append((feature, "missing output"))
+            elif output is not None and output.quote is not None and not quote_in_text(
+                output.quote, document.text
+            ):
+                errors.append((feature, "quote not found in the text"))
+        if errors:
+            if strict:
+                raise ValueError(f"{document.document_id}: {errors}")
+            return {
+                "quarantined": [
+                    Quarantine(
+                        stage=stage, symbol=symbol, document_ids=[document.document_id],
+                        feature=",".join(sorted({f for f, _ in errors})),
+                        error="; ".join(f"{f}: {m}" for f, m in sorted(errors)),
+                    )
+                ]
+            }
         event = outputs["event"]
         return {
             "measurements": [
@@ -116,6 +145,7 @@ def build_source_subgraph(source_type: str, model: AgentModel):
                     integrity=outputs.get("integrity"),
                     relevance=outputs["relevance"],
                     tone=rules.tone(event.direction, event.magnitude),
+                    agreement=dict(sorted(agreement.items())),
                 )
             ]
         }
@@ -130,7 +160,9 @@ def build_source_subgraph(source_type: str, model: AgentModel):
     return graph.compile()
 
 
-def build_graph(model: AgentModel):
+def build_graph(base_model: AgentModel, samples: int = 1, strict: bool = False):
+    model = SampledModel(base_model, samples)
+
     def prepare(state: GraphState):
         as_of = state["as_of"]
         if as_of.tzinfo is None or as_of.utcoffset() is None:
@@ -201,22 +233,35 @@ def build_graph(model: AgentModel):
 
     def group_stories(payload: dict):
         symbol, documents, together = payload["symbol"], payload["documents"], payload["together"]
-        ordered = sorted(documents, key=lambda d: d.document_id)
-        forward = analytics.normalise_grouping(model.group(symbol, ordered, together).stories)
-        backward = analytics.normalise_grouping(
-            model.group(symbol, list(reversed(ordered)), together).stories
-        )
-        stable = forward == backward
+        ids = sorted(d.document_id for d in documents)
+        try:
+            forward, backward, check = model.group_both(symbol, documents, together)
+        except ValueError as exc:
+            if strict:
+                raise
+            return {
+                "groupings": [
+                    GroupingDecision(
+                        symbol=symbol, document_ids=ids, hard_links=payload["hard"],
+                        method="failed", forward=None, backward=None, stable=None,
+                        final=[[i] for i in ids],
+                    )
+                ],
+                "quarantined": [Quarantine(stage="group", symbol=symbol, document_ids=ids,
+                                           error=_error(exc))],
+            }
+        stable = check == "stable"
         return {
             "groupings": [
                 GroupingDecision(
                     symbol=symbol,
-                    document_ids=[d.document_id for d in ordered],
+                    document_ids=ids,
                     hard_links=payload["hard"],
                     method="llm_both_orders",
                     forward=forward,
                     backward=backward,
                     stable=stable,
+                    order_check=check,
                     final=forward if stable else analytics.intersect_groupings(forward, backward),
                 )
             ]
@@ -259,17 +304,22 @@ def build_graph(model: AgentModel):
 
     def relate(payload: dict):
         story, earlier, later = payload["story"], payload["earlier"], payload["later"]
-        first = model.relate(story.symbol, earlier, later, later_first=False).relation
-        second = model.relate(story.symbol, earlier, later, later_first=True).relation
+        base = {"story_id": story.story_id, "anchor_id": earlier.document_id,
+                "other_id": later.document_id}
+        try:
+            relation, check = model.relate_both(story.symbol, earlier, later)
+        except ValueError as exc:
+            if strict:
+                raise
+            return {
+                "relations": [Relation(**base, relation="uncertain", method="failed")],
+                "quarantined": [Quarantine(stage="relate", symbol=story.symbol,
+                                           document_ids=[earlier.document_id, later.document_id],
+                                           error=_error(exc))],
+            }
         return {
             "relations": [
-                Relation(
-                    story_id=story.story_id,
-                    anchor_id=earlier.document_id,
-                    other_id=later.document_id,
-                    relation=first if first == second else "uncertain",
-                    method="llm_both_orders",
-                )
+                Relation(**base, relation=relation, method="llm_both_orders", order_check=check)
             ]
         }
 
@@ -298,20 +348,27 @@ def build_graph(model: AgentModel):
         snap = payload["snapshot"]
         mine = [s for s in payload["stories"] if s.symbol == snap.symbol]
         ids = {s.story_id for s in mine}
-        forward, backward = (
-            model.read(
-                snap.symbol,
-                analytics.reading_payload(snap, mine, payload["relations"], reverse=reverse),
-                ids,
-            )
+        payloads = tuple(
+            analytics.reading_payload(snap, mine, payload["relations"], reverse=reverse)
             for reverse in (False, True)
         )
-        stable = forward.direction == backward.direction and forward.confidence == backward.confidence
-        reading: Reading | None = forward if stable else None
-        return {"readings": [{"symbol": snap.symbol, "reading": reading, "stable": stable}]}
+        try:
+            reading, check = model.read_both(snap.symbol, payloads, ids)
+        except ValueError as exc:
+            if strict:
+                raise
+            return {
+                "readings": [{"symbol": snap.symbol, "reading": None, "stable": None,
+                              "check": None}],
+                "quarantined": [Quarantine(stage="read", symbol=snap.symbol,
+                                           document_ids=sorted(ids), error=_error(exc))],
+            }
+        return {"readings": [{"symbol": snap.symbol, "reading": reading,
+                              "stable": check == "stable", "check": check}]}
 
     def finalize(state: GraphState):
         readings = {r["symbol"]: r for r in state.get("readings", [])}
+        quarantined = state.get("quarantined", [])
         results = []
         for snap in state["snapshots"]:
             found = readings.get(snap.symbol)
@@ -320,6 +377,8 @@ def build_graph(model: AgentModel):
                     update={
                         "reading": found["reading"] if found else None,
                         "reading_order_stable": found["stable"] if found else None,
+                        "reading_order_check": found["check"] if found else None,
+                        "quarantined_count": sum(q.symbol == snap.symbol for q in quarantined),
                     }
                 )
             )
@@ -328,7 +387,7 @@ def build_graph(model: AgentModel):
     graph = StateGraph(GraphState)
     graph.add_node("prepare", prepare)
     for source_type in SOURCE_FEATURES:
-        graph.add_node(source_type, build_source_subgraph(source_type, model))
+        graph.add_node(source_type, build_source_subgraph(source_type, model, strict))
         graph.add_edge(source_type, "plan_grouping")
     graph.add_node("plan_grouping", plan_grouping)
     graph.add_node("group_stories", group_stories)

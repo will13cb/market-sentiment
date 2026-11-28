@@ -1,6 +1,7 @@
 # Roadmap
 
-**Living plan, written 2026-11-28.** What to do next, in order, and why. Update it as phases
+**Living plan, written 2026-11-28, updated the same day after phases 1.1, 1.2 and 2.1–2.4
+were built.** What to do next, in order, and why. Update it as phases
 finish; record the decisions it leads to in [decisions/](decisions/README.md). The current
 system is described in [design.md](design.md).
 
@@ -8,7 +9,19 @@ system is described in [design.md](design.md).
 
 Built and running live on GPT-OSS-120B: the multi-agent graph (source subgraphs, grouping,
 relations, reading), deterministic analytics, the SQLite store, and the docs and tests.
-Validated only on **20 synthetic documents**. Three live runs cost $0.11 in total.
+Validated only on **20 synthetic documents**. All live runs and probes so far cost $0.23.
+
+**Progress:**
+
+- **1.1 repeated samples and 1.2 temperature: done.** In live run 4, 92% of labels were
+  unanimous across 3 samples at temperature 0, and order-check disagreements were all noise,
+  not order effects.
+- **2.1 EDGAR collector, 2.3 archive and 2.4 scheduled collection: built.** Collection starts
+  once the `SEC_USER_AGENT` repository variable is set. It is GitHub Actions, not a cloud
+  scheduled task ([ADR 0015](decisions/0015-edgar-collector-and-archive.md)).
+- **1.3 hand labels:** the guide and sampler are ready in `eval/`, waiting for archived
+  filings and your labelling.
+- **The error policy (3.2) is decided:** quarantine ([ADR 0014](decisions/0014-quarantine-policy.md)).
 
 What the live runs showed matters more than what got built:
 
@@ -56,7 +69,7 @@ Cost: a few dollars at k=3 on 150 documents across three models.
 | 2.1 | **SEC EDGAR collector.** 8-K filings for a fixed stock list: acceptance time as `published_at`, our fetch time as `observed_at`, CIK-to-ticker mapping as of each date, and known events from 8-K items. The environment needs `sec.gov` hosts allowed and a contact User-Agent (a project address, not a personal one). | M | daily 8-K documents and `events.jsonl` for the list |
 | 2.2 | **News source.** One API (Alpaca/Benzinga or Massive): check current terms, key in the environment's secrets. | M | daily news documents with tags |
 | 2.3 | **Raw archive.** Append-only storage of every fetched document with `observed_at`, separate from the scoring store. It is never edited, only added to. | S | the archive grows every day |
-| 2.4 | **Scheduled daily collection.** A cloud scheduled task that runs the collectors every day. | S | a week of uninterrupted collection |
+| 2.4 | **Scheduled collection.** GitHub Actions every 2 hours on weekdays, committing to the `archive` branch (no LLM, no cost). | S | a week of uninterrupted collection |
 | 2.5 | **Reddit, later.** Only with approved API access; commercial use needs a contract. Until then, social posts come from synthetic or hand-collected samples. | — | decided after access is clear |
 | 2.6 | **AFDR adapter.** Map AFDR's `raw.documents` into the input contract if it already covers the stocks. | S | optional |
 

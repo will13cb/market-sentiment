@@ -10,6 +10,8 @@ import hashlib
 import json
 import re
 import threading
+from collections import Counter
+from dataclasses import dataclass
 from difflib import SequenceMatcher
 from typing import Callable, Protocol
 
@@ -48,17 +50,25 @@ class BudgetExceeded(RuntimeError):
 class AgentModel(Protocol):
     name: str
 
-    def extract(self, feature: str, document: Document, symbol: str) -> BaseModel: ...
+    # `sample` distinguishes repeated asks of the same question (0, 1, 2, ...).
+
+    def extract(
+        self, feature: str, document: Document, symbol: str, sample: int = 0
+    ) -> BaseModel: ...
 
     def group(
-        self, symbol: str, documents: list[Document], together: list[tuple[str, str]]
+        self, symbol: str, documents: list[Document], together: list[tuple[str, str]],
+        sample: int = 0,
     ) -> StoryGrouping: ...
 
     def relate(
-        self, symbol: str, earlier: Document, later: Document, later_first: bool
+        self, symbol: str, earlier: Document, later: Document, later_first: bool,
+        sample: int = 0,
     ) -> RelationLabel: ...
 
-    def read(self, symbol: str, payload: dict, story_ids: set[str]) -> Reading: ...
+    def read(
+        self, symbol: str, payload: dict, story_ids: set[str], sample: int = 0
+    ) -> Reading: ...
 
 
 def _normalise(text: str) -> str:
@@ -139,16 +149,21 @@ class BedrockAgentModel:
         region: str | None = None,
         prices: tuple[float, float] | None = None,
         max_tokens: int = 2048,
+        temperature: float | None = None,
         client=None,
     ):
         if prices is None and model_id not in PRICES:
             raise ValueError(f"no price known for {model_id}; pass --price-in and --price-out")
         self.model_id = model_id
-        self.name = f"bedrock:{model_id}"
+        # Temperature changes answers, so it is part of the name history compares on.
+        self.name = f"bedrock:{model_id}" + (
+            "" if temperature is None else f":temperature-{temperature:g}"
+        )
         self.store = store
         self.budget_usd = budget_usd
         self.price_in, self.price_out = prices or PRICES[model_id]
         self.max_tokens = max_tokens
+        self.temperature = temperature
         self._pending = 0.0
         self._lock = threading.Lock()
         if client is None:
@@ -168,7 +183,7 @@ class BedrockAgentModel:
 
     # --- public interface -----------------------------------------------------------
 
-    def extract(self, feature, document, symbol):
+    def extract(self, feature, document, symbol, sample=0):
         prompt = extraction_prompt(
             document.source_type, feature, symbol, document.source, document.text
         )
@@ -177,34 +192,37 @@ class BedrockAgentModel:
             if result.quote is not None and not quote_in_text(result.quote, document.text):
                 raise ValueError(f"quote not found in {document.document_id}")
 
-        return self._json(f"extract:{feature}", prompt, FEATURE_MODELS[feature], check)
+        return self._json(f"extract:{feature}", prompt, FEATURE_MODELS[feature], check, sample)
 
-    def group(self, symbol, documents, together):
+    def group(self, symbol, documents, together, sample=0):
         prompt = grouping_prompt(symbol, [(d.document_id, d.text) for d in documents], together)
 
         def check(result):
             check_grouping(result.stories, [d.document_id for d in documents], together)
 
-        return self._json("group", prompt, StoryGrouping, check)
+        return self._json("group", prompt, StoryGrouping, check, sample)
 
-    def relate(self, symbol, earlier, later, later_first):
+    def relate(self, symbol, earlier, later, later_first, sample=0):
         prompt = relation_prompt(symbol, earlier.text, later.text, later_first)
-        return self._json("relate", prompt, RelationLabel)
+        return self._json("relate", prompt, RelationLabel, None, sample)
 
-    def read(self, symbol, payload, story_ids):
+    def read(self, symbol, payload, story_ids, sample=0):
         def check(result):
             unknown = set(result.key_driver_story_ids) - story_ids
             if unknown:
                 raise ValueError(f"unknown story ids in reading: {sorted(unknown)}")
 
-        return self._json("read", reading_prompt(symbol, payload), Reading, check)
+        return self._json("read", reading_prompt(symbol, payload), Reading, check, sample)
 
     # --- internals ------------------------------------------------------------------
 
-    def _json(self, task: str, prompt: str, schema: type[BaseModel], check: Callable | None = None):
+    def _json(
+        self, task: str, prompt: str, schema: type[BaseModel], check: Callable | None = None,
+        sample: int = 0,
+    ):
         last_error: Exception | None = None
         for attempt in range(MAX_ATTEMPTS):
-            text = self._complete(task, prompt, attempt)
+            text = self._complete(task, prompt, attempt, sample)
             try:
                 result = schema.model_validate_json(parse_json_object(text))
                 if check:
@@ -217,16 +235,17 @@ class BedrockAgentModel:
     def _cost(self, input_tokens: int, output_tokens: int) -> float:
         return (input_tokens * self.price_in + output_tokens * self.price_out) / 1_000_000
 
-    def _complete(self, task: str, prompt: str, attempt: int) -> str:
-        # Each attempt has its own cache entry: a retry after an invalid answer is a new
-        # call, and a rerun replays the same sequence of answers.
-        key = hashlib.sha256(
-            json.dumps(
-                {"model": self.model_id, "prompt": prompt, "attempt": attempt,
-                 "max_tokens": self.max_tokens, "version": PROMPT_VERSION},
-                sort_keys=True,
-            ).encode()
-        ).hexdigest()
+    def _complete(self, task: str, prompt: str, attempt: int, sample: int = 0) -> str:
+        # Each attempt and each sample has its own cache entry: a retry or a repeated sample
+        # is a new call, and a rerun replays the same answers. Sample 0 keeps the key used
+        # before samples existed, so earlier cached answers are reused as the first sample.
+        fields = {"model": self.model_id, "prompt": prompt, "attempt": attempt,
+                  "max_tokens": self.max_tokens, "version": PROMPT_VERSION}
+        if sample:
+            fields["sample"] = sample
+        if self.temperature is not None:
+            fields["temperature"] = self.temperature
+        key = hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
         cached = self.store.cache_get(key)
         if cached:
             return cached[0]
@@ -244,7 +263,8 @@ class BedrockAgentModel:
             response = self.client.converse(
                 modelId=self.model_id,
                 messages=[{"role": "user", "content": [{"text": prompt}]}],
-                inferenceConfig={"maxTokens": self.max_tokens},
+                inferenceConfig={"maxTokens": self.max_tokens}
+                | ({} if self.temperature is None else {"temperature": self.temperature}),
             )
             usage = response.get("usage", {})
             tokens_in, tokens_out = usage.get("inputTokens", 0), usage.get("outputTokens", 0)
@@ -261,6 +281,114 @@ class BedrockAgentModel:
         text = "".join(block.get("text", "") for block in blocks)
         self.store.cache_put(key, self.model_id, task, text, tokens_in, tokens_out)
         return text
+
+
+# --- Repeated samples and both-orders questions --------------------------------------
+
+
+def _majority(items: list, key: Callable = lambda item: item):
+    """Most common answer (ties go to the earliest sample): (item, share, unanimous)."""
+    keys = [key(item) for item in items]
+    counts = Counter(keys)
+    best = max(counts.values())
+    winner = items[next(i for i, k in enumerate(keys) if counts[k] == best)]
+    return winner, best / len(items), best == len(items)
+
+
+def classify_order(forward_key, backward_key, forward_unanimous: bool,
+                   backward_unanimous: bool, samples: int) -> str:
+    """stable, order_effect, noise or undetermined (see schemas.OrderCheck)."""
+    if forward_key == backward_key:
+        return "stable"
+    if samples == 1:
+        return "undetermined"
+    return "order_effect" if forward_unanimous and backward_unanimous else "noise"
+
+
+@dataclass(frozen=True)
+class Labelled:
+    value: BaseModel
+    agreement: dict[str, float]
+
+
+class SampledModel:
+    """Asks each question `samples` times through a base AgentModel and merges the answers.
+
+    The graph talks only to this class. Extraction returns majority labels with per-field
+    agreement. Order-sensitive questions are asked in both orders, `samples` times each,
+    and classified with `classify_order`.
+    """
+
+    def __init__(self, base: AgentModel, samples: int = 1):
+        if samples < 1:
+            raise ValueError("samples must be at least 1")
+        self.base, self.samples = base, samples
+        self.name = base.name if samples == 1 else f"{base.name}:samples-{samples}"
+
+    def extract(self, feature: str, document: Document, symbol: str) -> Labelled:
+        answers = [
+            self.base.extract(feature, document, symbol, sample=i) for i in range(self.samples)
+        ]
+        fields = [f for f in type(answers[0]).model_fields if f != "quote"]
+        majority, agreement = {}, {}
+        for field in fields:
+            winner, share, _ = _majority(answers, key=lambda a, f=field: getattr(a, f))
+            majority[field] = getattr(winner, field)
+            agreement[f"{feature}.{field}"] = round(share, 6)
+        # The quote comes from the earliest sample matching the most majority labels.
+        best = max(answers, key=lambda a: sum(getattr(a, f) == majority[f] for f in fields))
+        return Labelled(type(best).model_validate(best.model_dump() | majority), agreement)
+
+    def group_both(self, symbol, documents, together):
+        """(forward grouping, backward grouping, order check), each a majority of samples."""
+        from .analytics import normalise_grouping  # analytics doesn't import llm
+
+        ordered = sorted(documents, key=lambda d: d.document_id)
+
+        def ask(docs):
+            answers = [
+                normalise_grouping(self.base.group(symbol, docs, together, sample=i).stories)
+                for i in range(self.samples)
+            ]
+            winner, _, unanimous = _majority(answers, key=json.dumps)
+            return winner, unanimous
+
+        forward, forward_u = ask(ordered)
+        backward, backward_u = ask(list(reversed(ordered)))
+        check = classify_order(json.dumps(forward), json.dumps(backward), forward_u, backward_u,
+                               self.samples)
+        return forward, backward, check
+
+    def relate_both(self, symbol, earlier, later):
+        """(relation, order check); the relation is "uncertain" unless the orders agree."""
+
+        def ask(later_first):
+            answers = [
+                self.base.relate(symbol, earlier, later, later_first, sample=i).relation
+                for i in range(self.samples)
+            ]
+            winner, _, unanimous = _majority(answers)
+            return winner, unanimous
+
+        (forward, forward_u), (backward, backward_u) = ask(False), ask(True)
+        check = classify_order(forward, backward, forward_u, backward_u, self.samples)
+        return (forward if check == "stable" else "uncertain"), check
+
+    def read_both(self, symbol, payloads: tuple[dict, dict], story_ids: set[str]):
+        """(reading or None, order check) from the forward and reversed payloads."""
+
+        def ask(payload):
+            answers = [
+                self.base.read(symbol, payload, story_ids, sample=i) for i in range(self.samples)
+            ]
+            winner, _, unanimous = _majority(answers, key=lambda r: (r.direction, r.confidence))
+            return winner, unanimous
+
+        (forward, forward_u), (backward, backward_u) = ask(payloads[0]), ask(payloads[1])
+        check = classify_order((forward.direction, forward.confidence),
+                               (backward.direction, backward.confidence),
+                               forward_u, backward_u, self.samples)
+        return (forward if check == "stable" else None), check
 
 
 # --- Offline stub -------------------------------------------------------------------
@@ -290,7 +418,7 @@ class StubAgentModel:
 
     name = "stub-heuristic-1"
 
-    def extract(self, feature, document, symbol):
+    def extract(self, feature, document, symbol, sample=0):
         text = document.text.lower()
         pos = sum(word in text for word in _POSITIVE)
         neg = sum(word in text for word in _NEGATIVE)
@@ -352,7 +480,7 @@ class StubAgentModel:
             stance = "neutral"
         return FEATURE_MODELS["relevance"](relevance=relevance, stance=stance, quote=quote)
 
-    def group(self, symbol, documents, together):
+    def group(self, symbol, documents, together, sample=0):
         """Groups by stub event type, then merges known pairs."""
         key = {d.document_id: self.extract("event", d, symbol).event_type for d in documents}
         groups: dict[str, list[str]] = {}
@@ -368,7 +496,7 @@ class StubAgentModel:
                 merged.remove(gb)
         return StoryGrouping(stories=[sorted(g) for g in merged])
 
-    def relate(self, symbol, earlier, later, later_first):
+    def relate(self, symbol, earlier, later, later_first, sample=0):
         if _normalise(earlier.text) == _normalise(later.text):
             return RelationLabel(relation="repeats")
         directions = {self.extract("event", d, symbol).direction for d in (earlier, later)}
@@ -376,7 +504,7 @@ class StubAgentModel:
             return RelationLabel(relation="contradicts")
         return RelationLabel(relation="confirms")
 
-    def read(self, symbol, payload, story_ids):
+    def read(self, symbol, payload, story_ids, sample=0):
         tone = payload["snapshot"]["tone_mean"] or 0.0
         direction = "bullish" if tone > 0.15 else "bearish" if tone < -0.15 else "neutral"
         ranked = sorted(payload["stories"], key=lambda s: (-abs(s["tone_mean"]), s["story_id"]))

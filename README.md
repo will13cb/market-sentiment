@@ -57,7 +57,14 @@ AWS_BEARER_TOKEN_BEDROCK=proxy-injected market-sentiment \
   --symbols AAPL MSFT NVDA --as-of 2026-11-09T23:00:00Z 2026-11-10T23:00:00Z
 ```
 
-The two-day synthetic run costs about $0.03, and a rerun is free from the cache. Spend
+By default every question is asked 3 times at temperature 0 and the majority answer is
+kept, with an agreement score per label
+([ADR 0013](docs/decisions/0013-repeated-samples-and-temperature.md)). A step that gives no
+valid answer is quarantined and the run continues
+([ADR 0014](docs/decisions/0014-quarantine-policy.md)).
+
+The two-day synthetic run costs about $0.10 with 3 samples (about $0.03 with 1), and a rerun
+is free from the cache. Spend
 across all runs against one store is capped by `--budget-usd` (default $10). Any other
 Bedrock model works with `--model`; give `--price-in` and `--price-out` if it isn't in the
 built-in price table. Claude Haiku 4.5
@@ -67,19 +74,22 @@ built-in price table. Claude Haiku 4.5
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `--input` | required | Document JSONL (see the input contract) |
-| `--events` | none | Known-event JSONL, for known-event coverage |
+| `--input` | required | One or more document JSONL files, e.g. `archive/documents/*.jsonl` |
+| `--events` | none | One or more known-event JSONL files, for known-event coverage |
 | `--symbols` | required | Stocks to snapshot, e.g. `AAPL MSFT NVDA` |
 | `--as-of` | one of these two | One or more cutoffs, ISO-8601 with timezone. Run oldest first. |
 | `--as-of-file` | | A file with one cutoff per line (for backfills) |
 | `--window-hours` | `24` | Lookback window `(as_of - window, as_of]` |
-| `--out-dir` | `data/runs` | One subfolder per cutoff with the five output files |
+| `--out-dir` | `data/runs` | One subfolder per cutoff with the six output files |
 | `--store` | `data/store.sqlite` | SQLite cache, spend ledger and snapshot history |
 | `--model` | `openai.gpt-oss-120b-1:0` | Bedrock model ID |
 | `--region` | `us-east-1` | Bedrock region |
 | `--budget-usd` | `10` | Total spend cap across all runs on this store |
 | `--price-in`, `--price-out` | built-in table | USD per million tokens, for models not in the table |
 | `--max-concurrency` | `8` | Parallel LLM calls |
+| `--samples` | `3` | Times each LLM question is asked; the majority answer is kept |
+| `--temperature` | `0` | Sampling temperature, or `default` for the model's own setting |
+| `--strict` | off | Stop at the first invalid answer instead of quarantining it |
 | `--stub` | off | Offline keyword stub instead of Bedrock |
 
 ## Input contract
@@ -105,7 +115,7 @@ of input means, and [docs/data-sources.md](docs/data-sources.md) for where to ge
 
 ## Outputs
 
-Per cutoff, `--out-dir/<YYYYMMDDTHHMMSSZ>/` contains five files:
+Per cutoff, `--out-dir/<YYYYMMDDTHHMMSSZ>/` contains six files:
 
 - `measurements.jsonl`: one record per (document, symbol) with all specialist labels,
   quotes and deterministic fields
@@ -114,7 +124,40 @@ Per cutoff, `--out-dir/<YYYYMMDDTHHMMSSZ>/` contains five files:
 - `stories.jsonl`: documents linked into stories
 - `relations.jsonl`: how each document relates to its story's anchor
 - `snapshots.jsonl`: one snapshot per symbol (fields in
-  [design.md section 7](docs/design.md#7-snapshot-output-agents-2))
+  [design.md section 7](docs/design.md#7-snapshot-output-agents-3))
+- `quarantine.jsonl`: steps that gave no valid answer after retries, with the error
+
+## Collect real filings (SEC EDGAR)
+
+`market-sentiment-collect edgar` fetches new 8-K filings for the stocks in
+`config/universe.json` (10 large caps; edit to change) and appends them to an archive in
+the input contract, with known events for coverage. It makes no LLM calls and costs
+nothing. SEC requires a User-Agent naming you and a contact email:
+
+```bash
+SEC_USER_AGENT="market-sentiment research you@example.com" \
+  market-sentiment-collect edgar --universe config/universe.json --archive-dir archive --lookback-days 7
+```
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--universe` | `config/universe.json` | Stocks to collect, with their SEC CIKs |
+| `--archive-dir` | `archive` | Archive root; files are only ever appended to |
+| `--lookback-days` | `7` | How far back to look for filings not yet collected |
+
+`published_at` is EDGAR's "Accepted" time; `observed_at` is when the collector fetched the
+filing. The GitHub Actions workflow `collect-edgar` runs it every 2 hours on weekdays and
+commits to the `archive` branch. Set the repository variable `SEC_USER_AGENT` (Settings →
+Secrets and variables → Actions → Variables) for it to run. Score archived days with
+`--input archive/documents/*.jsonl --events archive/events/*.jsonl`. Details:
+[design.md section 9](docs/design.md#9-real-data-collection-edgar).
+
+## Evaluate against hand labels
+
+[eval/README.md](eval/README.md) has the labelling guide.
+`scripts/sample_eval_set.py` draws a stratified sample to label, and
+`scripts/agreement_report.py` compares a run with the labels: per-field accuracy,
+self-agreement, story grouping and order checks.
 
 ## Time and point-in-time rules
 

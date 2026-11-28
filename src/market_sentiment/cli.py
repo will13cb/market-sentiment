@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .graph import build_graph
-from .llm import DEFAULT_MODEL, BedrockAgentModel, BudgetExceeded, StubAgentModel
+from .llm import DEFAULT_MODEL, BedrockAgentModel, BudgetExceeded, SampledModel, StubAgentModel
 from .prompts import PROMPT_VERSION
 from .rules import RULES_VERSION
 from .store import Store
@@ -19,10 +19,14 @@ def _parse_time(value: str) -> datetime:
     return parsed
 
 
-def _read_jsonl(path: Path | None) -> list[dict]:
-    if path is None:
-        return []
-    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+def _read_jsonl(paths: list[Path] | None) -> list[dict]:
+    """Records from one or more JSONL files, in the order given."""
+    return [
+        json.loads(line)
+        for path in paths or []
+        for line in path.read_text().splitlines()
+        if line.strip()
+    ]
 
 
 def _write_jsonl(path: Path, items) -> None:
@@ -31,10 +35,17 @@ def _write_jsonl(path: Path, items) -> None:
             handle.write(item.model_dump_json() + "\n")
 
 
+def graph_model_name(model, samples: int) -> str:
+    """The name snapshots are stored under, so history compares like with like."""
+    return SampledModel(model, samples).name
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Measure stock sentiment with LangGraph agents")
-    parser.add_argument("--input", type=Path, required=True, help="Document JSONL")
-    parser.add_argument("--events", type=Path, help="Known-event JSONL for coverage (optional)")
+    parser.add_argument("--input", type=Path, nargs="+", required=True,
+                        help="Document JSONL file(s), e.g. archive/documents/*.jsonl")
+    parser.add_argument("--events", type=Path, nargs="+",
+                        help="Known-event JSONL file(s) for coverage (optional)")
     parser.add_argument("--symbols", nargs="+", required=True, help="Stocks, e.g. AAPL MSFT")
     times = parser.add_mutually_exclusive_group(required=True)
     times.add_argument("--as-of", nargs="+", help="Snapshot cutoff(s), ISO-8601 with timezone")
@@ -48,6 +59,12 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--price-in", type=float, help="USD per 1M input tokens (unknown models)")
     parser.add_argument("--price-out", type=float, help="USD per 1M output tokens")
     parser.add_argument("--max-concurrency", type=int, default=8)
+    parser.add_argument("--samples", type=int, default=3,
+                        help="Times each LLM question is asked (majority vote)")
+    parser.add_argument("--temperature", default="0",
+                        help='Sampling temperature, or "default" for the model default')
+    parser.add_argument("--strict", action="store_true",
+                        help="Stop on the first invalid answer instead of quarantining")
     parser.add_argument("--stub", action="store_true", help="Offline keyword stub, no Bedrock")
     args = parser.parse_args(argv)
 
@@ -60,8 +77,12 @@ def main(argv: list[str] | None = None) -> None:
         events = _read_jsonl(args.events)
     except (OSError, ValueError) as exc:
         parser.exit(2, f"market-sentiment: {exc}\n")
-    if args.max_concurrency < 1 or args.window_hours < 1:
-        parser.error("--max-concurrency and --window-hours must be at least 1")
+    if args.max_concurrency < 1 or args.window_hours < 1 or args.samples < 1:
+        parser.error("--max-concurrency, --window-hours and --samples must be at least 1")
+    try:
+        temperature = None if args.temperature == "default" else float(args.temperature)
+    except ValueError:
+        parser.error('--temperature must be a number or "default"')
     if (args.price_in is None) != (args.price_out is None):
         parser.error("give both --price-in and --price-out, or neither")
 
@@ -72,17 +93,19 @@ def main(argv: list[str] | None = None) -> None:
         prices = (args.price_in, args.price_out) if args.price_in is not None else None
         try:
             model = BedrockAgentModel(
-                store, args.model, budget_usd=args.budget_usd, region=args.region, prices=prices
+                store, args.model, budget_usd=args.budget_usd, region=args.region, prices=prices,
+                temperature=temperature,
             )
         except ValueError as exc:
             parser.exit(2, f"market-sentiment: {exc}\n")
-    graph = build_graph(model)
+    graph = build_graph(model, samples=args.samples, strict=args.strict)
+    model_name = graph_model_name(model, args.samples)
     spent_before = store.spent_usd()
 
     # Oldest first, so each snapshot's change-over-time can read the previous one.
     for as_of in cutoffs:
         history = store.history(
-            before=as_of, window_hours=args.window_hours, model=model.name,
+            before=as_of, window_hours=args.window_hours, model=model_name,
             rules_version=RULES_VERSION, prompt_version=PROMPT_VERSION,
         )
         try:
@@ -110,15 +133,19 @@ def main(argv: list[str] | None = None) -> None:
         _write_jsonl(out / "stories.jsonl", result["stories"])
         _write_jsonl(out / "relations.jsonl", relations)
         _write_jsonl(out / "snapshots.jsonl", result["results"])
+        quarantined = sorted(result.get("quarantined", []),
+                             key=lambda q: (q.symbol, q.stage, q.document_ids))
+        _write_jsonl(out / "quarantine.jsonl", quarantined)
         for snap in result["results"]:
             store.save_snapshot(snap, PROMPT_VERSION)
         print(
             f"{as_of.isoformat()}: {len(measurements)} measurements, "
-            f"{len(result['stories'])} stories, {len(result['results'])} snapshots -> {out}"
+            f"{len(result['stories'])} stories, {len(result['results'])} snapshots, "
+            f"{len(quarantined)} quarantined -> {out}"
         )
     print(
         f"Bedrock spend this run ${store.spent_usd() - spent_before:.4f}, "
-        f"total ${store.spent_usd():.4f} of ${args.budget_usd:.2f} cap ({model.name})"
+        f"total ${store.spent_usd():.4f} of ${args.budget_usd:.2f} cap ({model_name})"
     )
     store.close()
 

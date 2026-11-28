@@ -14,6 +14,7 @@ dev = ["pytest>=8,<10", "ruff>=0.9,<1"]
 
 [project.scripts]
 market-sentiment = "market_sentiment.cli:main"
+market-sentiment-collect = "market_sentiment.collect.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/market_sentiment"]

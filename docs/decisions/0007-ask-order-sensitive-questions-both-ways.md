@@ -1,6 +1,6 @@
 # 0007. Ask order-sensitive questions in both orders
 
-- **Status:** accepted
+- **Status:** accepted, refined by [0013](0013-repeated-samples-and-temperature.md) (samples per order, order effect vs noise)
 - **Date:** 2026-11-28
 
 ## Context

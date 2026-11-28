@@ -1,0 +1,15 @@
+{
+  "description": "Stocks collected and scored. CIKs from SEC company_tickers.json; edit to change the universe.",
+  "companies": [
+    {"ticker": "AAPL", "cik": 320193, "name": "Apple Inc.", "aliases": ["apple", "iphone"]},
+    {"ticker": "MSFT", "cik": 789019, "name": "Microsoft Corp.", "aliases": ["microsoft", "azure"]},
+    {"ticker": "NVDA", "cik": 1045810, "name": "NVIDIA Corp.", "aliases": ["nvidia"]},
+    {"ticker": "AMZN", "cik": 1018724, "name": "Amazon.com Inc.", "aliases": ["amazon", "aws"]},
+    {"ticker": "GOOGL", "cik": 1652044, "name": "Alphabet Inc.", "aliases": ["alphabet", "google"]},
+    {"ticker": "META", "cik": 1326801, "name": "Meta Platforms Inc.", "aliases": ["meta", "facebook"]},
+    {"ticker": "TSLA", "cik": 1318605, "name": "Tesla Inc.", "aliases": ["tesla"]},
+    {"ticker": "JPM", "cik": 19617, "name": "JPMorgan Chase & Co.", "aliases": ["jpmorgan", "jp morgan"]},
+    {"ticker": "XOM", "cik": 34088, "name": "Exxon Mobil Corp.", "aliases": ["exxon", "exxonmobil"]},
+    {"ticker": "UNH", "cik": 731766, "name": "UnitedHealth Group Inc.", "aliases": ["unitedhealth"]}
+  ]
+}

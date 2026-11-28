@@ -1,0 +1,56 @@
+"""The evaluation scripts: deterministic sampling and the agreement report."""
+
+import json
+import subprocess
+import sys
+
+from .conftest import DAY1, ROOT, load
+
+
+def test_sample_is_stratified_and_deterministic(tmp_path):
+    out = [tmp_path / "a.jsonl", tmp_path / "b.jsonl"]
+    for path in out:
+        subprocess.run(
+            [sys.executable, str(ROOT / "scripts/sample_eval_set.py"), "--documents",
+             str(ROOT / "examples/documents.jsonl"), "--max", "10", "--output", str(path)],
+            check=True, capture_output=True,
+        )
+    assert out[0].read_text() == out[1].read_text()
+    rows = [json.loads(line) for line in out[0].read_text().splitlines()]
+    assert len(rows) == 10
+    assert {r["symbol"] for r in rows} == {"AAPL", "MSFT", "NVDA"}
+    assert {r["source_type"] for r in rows} >= {"news", "social"}
+    assert all(set(r["labels"]) >= {"direction", "story_key"} for r in rows)
+    assert all(v is None for r in rows for v in r["labels"].values())
+
+
+def test_agreement_report_on_a_stub_run(tmp_path):
+    runs = tmp_path / "runs"
+    subprocess.run(
+        [sys.executable, "-m", "market_sentiment.cli", "--stub", "--samples", "2",
+         "--input", str(ROOT / "examples/documents.jsonl"), "--symbols", "AAPL",
+         "--as-of", DAY1.isoformat(), "--out-dir", str(runs), "--store",
+         str(tmp_path / "s.sqlite")],
+        check=True, capture_output=True,
+    )
+    by_id = {d["document_id"]: d for d in load("documents.jsonl")}
+    labels = [
+        {"document_id": "synthetic:wire-aapl-1", "symbol": "AAPL", "split": "tune",
+         "labels": {"direction": "mixed", "story_key": "q4"}},
+        {"document_id": "synthetic:portal-aapl-1", "symbol": "AAPL", "split": "tune",
+         "labels": {"direction": "mixed", "story_key": "q4"}},
+        {"document_id": "synthetic:blog-aapl-2", "symbol": "AAPL", "split": "held_out",
+         "labels": {"direction": "negative", "story_key": "orders"}},
+    ]
+    assert all(row["document_id"] in by_id for row in labels)
+    path = tmp_path / "labels.jsonl"
+    path.write_text("".join(json.dumps(r) + "\n" for r in labels))
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "scripts/agreement_report.py"), "--labels", str(path),
+         "--runs", *[str(p) for p in runs.iterdir()], "--store", str(tmp_path / "s.sqlite")],
+        check=True, capture_output=True, text=True,
+    )
+    report = proc.stdout
+    assert "| `direction` | 3 |" in report
+    assert "Document pairs compared: 3" in report
+    assert "Total recorded Bedrock spend in the store: $0.0000" in report

@@ -7,7 +7,7 @@ snapshots computed under different rules are not comparable.
 
 import re
 
-RULES_VERSION = "rules-3"
+RULES_VERSION = "rules-4"
 
 # Tone of one measurement = direction sign x magnitude weight, in [-1, 1].
 DIRECTION_SIGN = {"positive": 1.0, "negative": -1.0, "mixed": 0.0, "neutral": 0.0}
@@ -48,6 +48,10 @@ ESTABLISHED_NEWS_SOURCES = {
     "cnbc",
     "synthetic-wire",
 }
+
+# Repeated samples: a label whose majority is shared by fewer than this share of the
+# samples counts as low agreement (with 3 samples: no two samples agreed).
+LOW_AGREEMENT = 2 / 3
 
 # Crowd intensity on a 0-1 scale.
 INTENSITY_SCORE = {"low": 1 / 3, "medium": 2 / 3, "high": 1.0}

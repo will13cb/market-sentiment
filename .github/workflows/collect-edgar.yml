@@ -1,0 +1,46 @@
+name: collect-edgar
+# Fetch new SEC 8-K filings for config/universe.json and append them to the `archive`
+# branch. No LLM calls and no cost. `observed_at` is the time of each run, so runs are
+# frequent on weekdays. GitHub may start scheduled runs late; observed_at stays honest.
+on:
+  schedule:
+    - cron: "17 */2 * * 1-5"   # every 2 hours on weekdays (UTC)
+    - cron: "17 13 * * 0,6"    # once a day at weekends
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: collect-edgar
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: archive
+          path: archive
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -e .
+      - name: Collect
+        env:
+          SEC_USER_AGENT: ${{ vars.SEC_USER_AGENT }}
+        run: market-sentiment-collect edgar --universe config/universe.json --archive-dir archive
+      - name: Commit new filings to the archive branch
+        working-directory: archive
+        run: |
+          git config user.name "edgar-collector"
+          git config user.email "edgar-collector@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No new filings."
+            exit 0
+          fi
+          git commit -m "EDGAR collection $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push origin HEAD:archive

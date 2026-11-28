@@ -27,11 +27,14 @@ def doc_text() -> str:
     return "\n".join(path.read_text() for path in DOC_FILES if path.exists())
 
 
+CLI_FILES = [SRC / "cli.py", SRC / "collect" / "cli.py"]
+
+
 def cli_flags() -> dict[str, list[str]]:
-    """Map each `--flag` in the market-sentiment CLI to its `choices`, if any."""
+    """Map each `--flag` in the command-line tools to its `choices`, if any."""
     flags: dict[str, list[str]] = {}
-    tree = ast.parse((SRC / "cli.py").read_text())
-    for node in ast.walk(tree):
+    nodes = [n for f in CLI_FILES if f.exists() for n in ast.walk(ast.parse(f.read_text()))]
+    for node in nodes:
         if not (isinstance(node, ast.Call) and getattr(node.func, "attr", "") == "add_argument"):
             continue
         names = [a.value for a in node.args if isinstance(a, ast.Constant)]
@@ -56,7 +59,7 @@ def documented_cli_flags(text: str) -> set[str]:
             in_fence, in_command = not in_fence, False
             continue
         if in_fence:
-            if re.search(r"(^|\s)market-sentiment(\s|$)", stripped):
+            if re.search(r"(^|\s)market-sentiment(-collect)?(\s|$)", stripped):
                 in_command = True
             if in_command:
                 found.update(re.findall(r"(?<![\w-])(--[a-z][a-z-]*)", stripped))
@@ -94,7 +97,7 @@ def module_constants(module: str) -> dict[str, object]:
 
 def env_vars() -> set[str]:
     names: set[str] = set()
-    for path in SRC.glob("*.py"):
+    for path in SRC.rglob("*.py"):
         source = path.read_text()
         names.update(re.findall(r"os\.environ(?:\.get)?[\(\[]\s*\"([A-Z][A-Z0-9_]+)\"", source))
     return names
@@ -119,12 +122,12 @@ def problems() -> list[str]:
     flags = cli_flags()
     for flag, choices in flags.items():
         if flag not in text:
-            found.append(f"CLI flag {flag} (src/market_sentiment/cli.py) is not documented")
+            found.append(f"CLI flag {flag} (command-line tools) is not documented")
         for choice in choices:
             if not re.search(rf"\b{re.escape(choice)}\b", text):
                 found.append(f"choice '{choice}' of {flag} is not documented")
     for flag in sorted(documented_cli_flags(text) - flags.keys()):
-        found.append(f"docs use {flag}, which src/market_sentiment/cli.py does not define")
+        found.append(f"docs use {flag}, which no command-line tool defines")
 
     for field in class_fields("models.py", "Document"):
         if f"`{field}`" not in readme:

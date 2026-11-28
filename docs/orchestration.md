@@ -52,7 +52,7 @@ graph TD;
 
 ## Nodes
 
-| Node | Kind | Reads | Writes | Stops the run when |
+| Node | Kind | Reads | Writes | Quarantined when |
 | --- | --- | --- | --- | --- |
 | `prepare` | code | `documents`, `events`, `as_of`, `window_hours`, `symbols` | `eligible`, `known_events`, normalised `symbols` | `as_of` has no timezone, the window isn't positive, there are no symbols, a document is invalid, or one ID has conflicting content |
 | `news`, `filing`, `social` | subgraph | one `document` and one `symbol` | `measurements` (one record) | a specialist gives no valid answer after 3 attempts, or a quote fails the check |
@@ -77,8 +77,12 @@ node.
   and an earlier output has no channel to influence a later one.
 - **Deterministic order.** Documents, symbols and parallel results are sorted, so the same
   inputs give the same outputs, and cached answers make reruns identical.
-- **Errors stop the run.** After three invalid attempts a step fails the run. There is no
-  silent neutral fallback.
+- **Failures are quarantined, never hidden.** After three invalid attempts a step is
+  written to `quarantine.jsonl` and skipped (`--strict` stops instead). There is no silent
+  neutral fallback, and running out of budget always stops the run.
+- **Repeated samples.** Every LLM question is asked `--samples` times at temperature 0, and
+  both-orders questions are classified as stable, order effect or noise
+  ([design.md, section 8](design.md#8-models-samples-cost-and-storage)).
 
 See [inputs.md, section 5](inputs.md#5-rules-that-keep-the-features-honest) for the
 reasoning behind these rules.

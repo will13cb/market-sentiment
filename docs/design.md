@@ -5,7 +5,7 @@
 recorded in the [decision records](decisions/README.md); add a new record when a
 decision changes, and update this page to match.
 
-Last updated: 2026-11-28 · prompts `agents-v3` · rules `rules-3` · snapshot schema `agents-2`
+Last updated: 2026-11-28 · prompts `agents-v3` · rules `rules-4` · snapshot schema `agents-3`
 
 ## 1. Purpose and scope
 
@@ -39,12 +39,18 @@ predicts returns ([weighing.md](weighing.md)), and loading into EDMP
 3. **Point in time.** A document counts only once it is available
    (`max(published_at, observed_at)`) inside `(as_of - window, as_of]`. Change over
    time reads only earlier snapshots.
-4. **Order must not matter.** Questions whose answer could depend on presentation
-   order are asked in both orders. If the answers disagree, the result is withheld
-   ([ADR 0007](decisions/0007-ask-order-sensitive-questions-both-ways.md)).
-5. **Missing is not neutral.** No coverage gives empty statistics and an explicit
+4. **Order must not matter, and noise must be told apart from order.** Questions whose
+   answer could depend on presentation order are asked in both orders, several times each.
+   If the orders disagree, the result is withheld, and the disagreement is classified as an
+   order effect or as sampling noise
+   ([ADR 0007](decisions/0007-ask-order-sensitive-questions-both-ways.md),
+   [ADR 0013](decisions/0013-repeated-samples-and-temperature.md)).
+5. **One bad answer doesn't stop the day.** A step that gives no valid answer after
+   retries is quarantined with its error, and the run continues
+   ([ADR 0014](decisions/0014-quarantine-policy.md)). Running out of budget still stops it.
+6. **Missing is not neutral.** No coverage gives empty statistics and an explicit
    sufficiency flag, never a made-up zero.
-6. **Reproducible and capped.** Every LLM answer is cached, so a rerun gives the same
+7. **Reproducible and capped.** Every LLM answer is cached, so a rerun gives the same
    answers. Spend is capped across all runs against one store
    ([ADR 0004](decisions/0004-sqlite-store.md)).
 
@@ -110,7 +116,7 @@ Every specialist except `integrity` always returns a `quote`. Deterministic fiel
 `credibility` (official, established_news, other_news, social), `tone`, `flags`, the
 text hash, availability time, `engagement` and the model and prompt versions.
 
-## 5. Deterministic rules (`rules.py`, `rules-2`)
+## 5. Deterministic rules (`rules.py`, `rules-4`)
 
 | Rule | Value | Used for |
 | --- | --- | --- |
@@ -123,6 +129,7 @@ text hash, availability time, `engagement` and the model and prompt versions.
 | `INTENSITY_SCORE` | low 1/3, medium 2/3, high 1 | Crowd intensity mean |
 | `FACTUAL_CLAIMS`, `FACTUAL_SOURCE_TYPES` | `confirmed_fact` from news or filings; filings always | Fact side of the fact-vs-perception gap. Social posts are never factual. |
 | `DIVERGENCE_THRESHOLD` | 0.5 | Flags the gap as divergent |
+| `LOW_AGREEMENT` | 2/3 | A label whose majority is shared by fewer of the repeated samples counts as low agreement (`low_agreement_share`) |
 | `GROUP_MAX_DOCUMENTS` | 25 | Cost guard only: above this many documents per stock, documents are split into blocks sharing a distinctive token before grouping |
 | `EXPECTED_SOURCES` | per event type, e.g. earnings: filing, news, social | Source breadth |
 | `SUFFICIENCY` | ≥ 3 documents; known-event coverage, story coverage and breadth ≥ 0.5 | The sufficiency flag. **Uncalibrated assumptions**, chosen in advance, not fitted. |
@@ -139,7 +146,7 @@ computed under the same rules, prompts, model and window.
    are passed to the agent as known same-story pairs it must keep together.
 2. **The grouping agent** sees all of the stock's scored documents in the window and sorts
    them into stories. A document that touches several stories goes with the one it is
-   mainly about. It is asked twice, with the documents in opposite orders. Its answer is
+   mainly about. It is asked in two opposite document orders, `--samples` times each. Its answer is
    checked: every document exactly once, known pairs together.
 3. **Code merges the two answers.** If they match, that is the grouping. If not, documents
    stay together only where both answers put them together (`stable: false`).
@@ -163,7 +170,7 @@ twice, with the two texts in swapped positions. Disagreement gives `uncertain`.
 | Source breadth | Per story, the share of `EXPECTED_SOURCES` present, averaged over stories |
 | Sufficiency | False if there are fewer than 3 documents or any measure that could be computed falls below 0.5. Reasons are listed. A measure that can't be computed neither passes nor fails. The thresholds are uncalibrated assumptions: tune them against the hand-labelled set or outcomes, and bump `RULES_VERSION` when they change. |
 
-## 7. Snapshot output (`agents-2`)
+## 7. Snapshot output (`agents-3`)
 
 One snapshot per requested symbol and cutoff, in `snapshots.jsonl`:
 
@@ -179,58 +186,99 @@ One snapshot per requested symbol and cutoff, in `snapshots.jsonl`:
 | `factual_tone`, `perceived_tone`, `fact_perception_gap`, `fact_perception_divergent` | Fact vs perception: factual = filings and confirmed facts from news; perceived = everything else |
 | `previous_as_of`, `tone_change`, `document_count_change`, `attention_change`, `new_event_types` | Change against the latest earlier snapshot computed the same way. Empty when there is none. |
 | `coverage` | The coverage measures above: `known_events_in_window`, `known_event_coverage`, `observed_stories`, `estimated_total_stories`, `estimated_total_low`, `estimated_total_high`, `story_coverage_estimate`, `source_breadth`, `sufficient`, `insufficient_reasons`, `rules_version` |
+| `quarantined_count` | Steps for this stock quarantined in the run (documents not measured, failed groupings, relations or readings), listed in `quarantine.jsonl` |
+| `label_agreement_mean`, `low_agreement_share` | Mean share of repeated samples agreeing with each majority label, and the share of measurements with any label below `LOW_AGREEMENT` |
+| `reading_order_check` | `stable`, `order_effect`, `noise` or `undetermined` for the reading (see section 8) |
 | `reading`, `reading_order_stable` | The reading agent's `direction`, `confidence` and `key_driver_story_ids`. It sees numbers and labels only, never text. It is withheld (empty) when two orderings disagree. |
 
 The run also writes `measurements.jsonl`, `groupings.jsonl`, `stories.jsonl` and
 `relations.jsonl`, so every
 snapshot can be traced to its documents and quotes.
 
-## 8. Models, cost and storage
+## 8. Models, samples, cost and storage
 
 - **Model:** `openai.gpt-oss-120b-1:0` on Bedrock (Converse API), about $0.15 / $0.60
   per million tokens ([ADR 0005](decisions/0005-gpt-oss-120b-default.md)). It can be
   switched per run with `--model`. Claude Haiku 4.5 is available on the account as a
   quality reference, at about 7x the price.
-- **Calls per run:** 3–5 specialists per (document, symbol), 2 per stock for grouping,
-  2 per related document pair, 2 per stock reading. Invalid answers are retried up to 3 times, then the run stops.
+- **Samples and temperature** ([ADR 0013](decisions/0013-repeated-samples-and-temperature.md)):
+  every question is asked `--samples` times (default 3) at `--temperature` (default 0).
+  - Each label is the majority answer, and `agreement` records how many samples gave it.
+  - Order-sensitive questions get `--samples` answers per order and an `order_check`:
+    `stable` (the orders' majorities agree), `order_effect` (they disagree while each
+    order's samples were unanimous), `noise` (they disagree and the samples disagreed too),
+    or `undetermined` (one sample, so the cause can't be told).
+  - Sample number and temperature are part of the cache key and of the model name that
+    history compares on.
+- **Quarantine** ([ADR 0014](decisions/0014-quarantine-policy.md)): a step with no valid
+  answer after 3 attempts is written to `quarantine.jsonl` and skipped:
+  - a document: no measurement;
+  - a grouping: one story per document (`method: "failed"`);
+  - a relation: `uncertain`;
+  - a reading: none.
+
+  `--strict` stops at the first failure instead. A budget stop always stops the run.
+- **Calls per run:** (3–5 specialists per document and symbol, 2 per stock for grouping, 2
+  per related document pair, 2 per stock reading) × `--samples`.
 - **Budget:** `--budget-usd` (default $10) caps total spend recorded in the store. Before
   each call, a worst-case estimate is reserved, so parallel calls can't overshoot.
-- **Store:** `data/store.sqlite` holds the cache (keyed by model, prompt, attempt and
-  prompt version), the spend ledger and snapshot history. It is git-ignored.
+- **Store:** `data/store.sqlite` holds the cache (keyed by model, prompt, attempt, sample,
+  temperature and prompt version), the spend ledger and snapshot history. It is git-ignored.
 
 **Live runs** (2026-11-28, synthetic set, two days, 14 + 7 measurements). Total spend
-across every run so far: 432 calls, **$0.11**. A full two-day run takes 35–50 seconds
-and costs about $0.03; an identical rerun costs $0.00 from the cache.
+across every run and probe so far: **$0.23** of the $10 cap. A full two-day run costs about
+$0.03 with one sample and $0.10 with three; an identical rerun costs $0.00 from the cache.
 
 | Run | What changed | Findings |
 | --- | --- | --- |
 | 1 (`agents-v1`, `rules-1`) | first live run | Quote slips stopped the run ([ADR 0009](decisions/0009-near-verbatim-quote-check.md)). A prompt-injection post was partly obeyed ([ADR 0010](decisions/0010-flag-injection-social-not-factual.md)). 1 of 6 readings was withheld as order-unstable. |
 | 2 (`agents-v2`, `rules-2`) | same-story agent for linking ([ADR 0011](decisions/0011-llm-judged-story-linking.md)) | Correctly joined the sarcastic AAPL post to the earnings story and the NVDA hype post to the chip launch, and kept unrelated posts apart. Missed "Azure +34%… loading up on MSFT", which was never proposed as a candidate. **3 of 6 readings were withheld.** **Labels varied between fresh runs**: on the same text and prompt, the MSFT Reddit post went from `mixed` to `positive` and the 8-K from `medium` to `large`, moving MSFT's fact-vs-perception gap from +0.22 to +1.33. |
 | 3 (`agents-v3`, `rules-3`) | grouping agent instead of candidate filters; integrity specialist ([ADR 0012](decisions/0012-grouping-agent-and-integrity-specialist.md)) | "Azure +34%… loading up on MSFT", missed in run 2, was **grouped with the Azure wire story**. The AAPL earnings story correctly gathered the filing, the wire, its copy and both Reddit reactions, the sarcastic one included. The NVDA "valuation is stretched" post was placed differently by the two orders (with the chip story, or with the valuation downgrade), so it was kept apart. The injection post was caught by both the regex and the agent. The integrity agent first **flagged the MSFT hype post as spam**; after tightening its prompt and making spam flags non-excluding, it no longer does. Full run about $0.03. |
+| Probe | temperature 0 vs default, 5 samples each, 3 documents × 2 specialists | GPT-OSS accepts temperature 0. Whole answers agreed 24/30 at the default and **29/30 at temperature 0**. More consistent is not the same as right: "hype" vs "optimism" for the MSFT post is ambiguous, and temperature 0 just picks one consistently. $0.021. |
+| 4 (`rules-4`, 3 samples, temperature 0) | repeated samples, order-check classification, quarantine ([ADR 0013](decisions/0013-repeated-samples-and-temperature.md), [ADR 0014](decisions/0014-quarantine-policy.md)) | **224 of 244 labels (92%) were unanimous** across samples, 20 split 2–1, none split three ways. `magnitude` was the least stable field (6 of the 20 splits). **No `order_effect` anywhere**: all 5 groupings were stable, and every disagreement on relations (3) and readings (1) was classified as `noise`. So the earlier "order-unstable" results look like sampling noise, not position bias, on this small set. Nothing quarantined. $0.10, 2m22s. |
 
-What run 2 means: with one sample per question, the both-orders check can't tell an
-order effect from ordinary sampling noise, and single-sample labels are noisier than one
-run suggests. The cache makes any one run reproducible, but it doesn't make it right.
-Next steps, in order: (1) measure label agreement against a hand-labelled set and between
-repeated samples; (2) ask each order several times, or lower the sampling temperature if
-the model supports it, and include that in the cache key; (3) only then compare models.
+What this means: label consistency is now measured, not assumed. Correctness still isn't:
+that needs the hand-labelled set (`eval/`), which is the next step.
 
-## 9. Testing
+## 9. Real data collection (EDGAR)
+
+[ADR 0015](decisions/0015-edgar-collector-and-archive.md). `market-sentiment-collect edgar`
+fetches new 8-K filings for the stocks in `config/universe.json` and appends them to an
+archive. It is standard library only, with no LLM calls and no cost.
+
+- **Timestamps:**
+  - `published_at` is the filing's "Accepted" time from its index page, stated by EDGAR in
+    Eastern time and converted to UTC.
+  - `observed_at` is the fetch time, which can only be recorded live. That's why collection
+    runs every 2 hours on weekdays.
+  - The submissions JSON's `acceptanceDateTime` is kept in provenance for comparison.
+- **Documents:** the 8-K body (cover page trimmed, starting at the first "Item") and each
+  `EX-99` exhibit (usually the press release), capped at 8,000 characters. Body and exhibits
+  share the event ID `sec:<accession>`, so they are always one story.
+- **Known events:** one per filing. Item 2.02 → earnings, 2.01 → m_and_a, otherwise other.
+- **Archive:** append-only JSONL per fetch date (`raw/edgar/`, `documents/`, `events/`) and an
+  accession index for deduplication. A GitHub Actions workflow (`collect-edgar`) commits it
+  to the `archive` branch.
+- **SEC rules:** at most 10 requests per second, and a `SEC_USER_AGENT` naming the requester
+  and a contact email (a repository variable, never committed).
+
+## 10. Testing
 
 - An offline suite (`pytest`) uses the keyword stub model and a fake Bedrock client. It
   covers the contract, retries, cache, budget, quote checks, linking, capture–recapture,
-  the gap, change over time, order-sensitivity handling, injection flags, routing and
-  the CLI backfill.
+  the gap, change over time, order-sensitivity handling, sample majorities and order-check
+  classification, quarantine at every stage, injection flags, routing, the CLI backfill,
+  the EDGAR collector (recorded synthetic fixtures, no network) and the evaluation scripts.
 - `scripts/check_docs.py` (CI and a Claude Code hook) fails when the docs no longer match
   the code: CLI flags, input fields, snapshot fields, rule names, graph nodes.
 - Live runs are manual (they cost money) and use the synthetic set in `examples/`.
 
-## 10. Known limitations and open questions
+## 11. Known limitations and open questions
 
 - The synthetic set is small and fictional. Real labelling quality needs a hand-labelled
   sample, with per-field agreement for GPT-OSS against Claude Haiku 4.5.
-- Labels vary between fresh runs of the same prompt (live run 2), and the order check uses
-  one sample per order, so it can't separate order effects from sampling noise.
+- Even at temperature 0 with 3 samples, about 8% of labels split 2–1 (live run 4).
+  Consistency is measured; correctness needs the hand-labelled set.
 - A document belongs to exactly one story. A post that touches two stories is placed with
   the main one; the secondary link is lost.
 - Above 25 documents per stock, the token-block cost guard can separate same-story
@@ -241,4 +289,7 @@ the model supports it, and include that in the cache key; (3) only then compare 
 - Capture–recapture independence is violated by design (social posts react to news).
 - Injection detection is a pattern list: it catches the obvious cases, not adversarial ones.
 - `magnitude` relies on the model following a size rubric. Check it against hand labels.
-- EDMP loading, real data ingestion and the weighing harness are not built yet.
+- Real data covers SEC 8-K filings only. News and social sources, EDMP loading and the
+  weighing harness are not built yet.
+- The collector maps tickers to CIKs from a fixed config, which is fine for 10 large caps but
+  not point-in-time for a changing universe.

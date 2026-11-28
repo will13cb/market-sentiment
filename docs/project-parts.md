@@ -38,16 +38,18 @@ flowchart LR
 | --- | --- | --- | --- |
 | 1 | **Input contract** | One JSON document per line with two timestamps, `source_type`, explicit `symbols`, optional `event_ids` and `engagement`; known events for coverage. Strict validation. Scope: individual US stocks. | [inputs.md](inputs.md), [data-sources.md](data-sources.md), README "Input contract" |
 | 2 | **Agent subgraphs** | One LangGraph subgraph per source type. Feature specialists (event, fact, crowd, relevance, integrity) run in parallel on GPT-OSS-120B and return closed labels plus checked quotes. A grouping agent sorts each stock's documents into stories. Groupings, relations and the snapshot reading are asked in both orders. | [design.md](design.md), [orchestration.md](orchestration.md), `graph.py`, `prompts.py`, `llm.py` |
-| 3 | **Deterministic analytics** | Tone, credibility, flag rules, hard links and merging the two grouping answers, per-symbol features, fact-vs-perception gap, change over time, coverage (known events, capture–recapture, source breadth) and the sufficiency flag. All rules versioned. | [design.md, sections 5–7](design.md#5-deterministic-rules-rulespy-rules-2), `rules.py`, `analytics.py` |
+| 3 | **Deterministic analytics** | Tone, credibility, flag rules, hard links and merging the two grouping answers, per-symbol features, fact-vs-perception gap, change over time, coverage (known events, capture–recapture, source breadth) and the sufficiency flag. All rules versioned. | [design.md, sections 5–7](design.md#5-deterministic-rules-rulespy-rules-4), `rules.py`, `analytics.py` |
 | 4 | **SQLite store** | LLM answer cache (free, repeatable reruns), spend ledger with the $10 cap, snapshot history for multi-date backfill. | [ADR 0004](decisions/0004-sqlite-store.md), `store.py` |
-| 5 | **Quality tooling** | Offline test suite (stub model and fake Bedrock client), GitHub Actions, and `scripts/check_docs.py` in CI and as a Claude Code hook. | README "Validate", `.claude/settings.json` |
+| 5 | **Quality tooling** | Offline test suite (stub model and fake Bedrock client), GitHub Actions, and `scripts/check_docs.py` in CI and as a Claude Code hook. Repeated samples with agreement scores, order-effect vs noise checks, and quarantine. | README "Validate", `.claude/settings.json`, [design.md, section 8](design.md#8-models-samples-cost-and-storage) |
+| 6a | **EDGAR collector and archive** | 8-K filings for 10 large caps, honest `observed_at`, append-only archive on the `archive` branch via GitHub Actions. | [design.md, section 9](design.md#9-real-data-collection-edgar), `collect/edgar.py` |
+| 7a | **Evaluation tooling** | Labelling guide, stratified sampler, agreement report. The labels themselves are still to come. | `eval/README.md`, `scripts/` |
 
 ## Planned
 
 | # | Part | What it adds | Where |
 | --- | --- | --- | --- |
-| 6 | **Real data ingestion** | Collectors for SEC EDGAR, a news API and social sources that write the input contract with honest `observed_at` times. AFDR is the first candidate. | [data-sources.md](data-sources.md), README "Reuse AFDR" |
-| 7 | **Hand-labelled evaluation set** | 100–200 labelled measurements, to measure per-field agreement of GPT-OSS-120B against Claude Haiku 4.5 and to tune prompts without touching returns. | [weighing.md, section 7](weighing.md#7-two-feedback-loops-kept-separate) |
+| 6 | **More real data** | Collectors for a news API and social sources (EDGAR is built, see 6a) that write the input contract with honest `observed_at` times. AFDR is a candidate. | [data-sources.md](data-sources.md), README "Reuse AFDR" |
+| 7 | **Hand-labelled evaluation set** | 100–200 labelled measurements (tooling built, see 7a), to measure per-field agreement of GPT-OSS-120B against Claude Haiku 4.5 and to tune prompts without touching returns. | [weighing.md, section 7](weighing.md#7-two-feedback-loops-kept-separate) |
 | 8 | **Weighing harness** | Decides how much each feature matters, using a model trained on point-in-time features in a nested walk-forward loop, with a lockbox, a trial log and fixed baselines. Probably lives in an upgraded EDMP. | [weighing.md](weighing.md) |
 | 9 | **EDMP integration** | A versioned table, loader and training view for agent snapshots, once the feature set is stable. | [ADR 0006](decisions/0006-defer-edmp-integration.md) |
 | 10 | **ETFs and macro** | ETF snapshots from constituents using point-in-time holdings and clusters. Macro sentiment as a separate feature family. | [later-etfs-and-macro.md](later-etfs-and-macro.md) |
