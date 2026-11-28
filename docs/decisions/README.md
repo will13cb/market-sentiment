@@ -26,6 +26,7 @@ decision changes, add a new record that supersedes the old one, and update
 | 0018 | [Fed and transcript subgraphs; peer and roundup relevance](0018-fed-and-transcript-subgraphs.md) | accepted; amends 0010's scoring scope |
 | 0019 | [A workflow of stateless specialists, not autonomous agents](0019-workflow-not-autonomous-agents.md) | accepted |
 | 0020 | [Narrative only from full text; story- and source-weighted tone; Q&A timing](0020-feature-definitions-summary-rule-timing.md) | accepted; amends 0018 and 0016 |
+| 0021 | [Context experiment: a noise floor and an analysis plan fixed in advance](0021-context-experiment-noise-floor.md) | accepted |
 
 Template for a new record: copy any file, set the next number, and fill in **Status**
 (proposed, accepted, superseded by NNNN), **Date**, **Context**, **Decision** and
