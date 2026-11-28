@@ -43,7 +43,7 @@ fixes everything that doesn't need hand labels:
 | Re-fetched pages may contain later edits; transcripts stamped at call start | A later-date check; Q&A stamped after the prepared remarks |
 | Grouping is the least stable stage | Hard-linked clusters collapsed before the agent; omissions repaired |
 | No tracing | A local `trace.jsonl` per cutoff and a viewer |
-| Nothing shows the specialist split is worth it; how much context do agents need? | An ablation harness (needs hand labels) and a context-sensitivity experiment (headline vs summary vs lead vs full text) |
+| Nothing shows the specialist split is worth it; how much context do agents need? | An ablation harness (needs hand labels) and a context-sensitivity experiment (headline vs summary vs lead vs full text, judged against a rerun-of-full-text noise floor; ADR 0021) |
 | Stale docs | Fixed; the docs check now also compares documented CLI defaults |
 
 ## Proof-of-concept stage (now)

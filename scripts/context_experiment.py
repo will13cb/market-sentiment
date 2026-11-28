@@ -6,7 +6,8 @@
 Inputs: full-text news documents (`data/archive/s3/news/documents.jsonl`) and the vendor's
 headline + summary from the news raw records in the private bucket. Output goes to
 `data/experiments/context/` (git-ignored: derived from licensed text): `labels.jsonl` with
-one row per (article, condition), and `metrics.json`.
+one row per (article, condition), and `metrics.json`. A run over articles already measured
+reuses the cached answers and adds only the `full_rerun` noise-floor calls.
 """
 
 import argparse
@@ -45,8 +46,11 @@ def run(args) -> None:
     from market_sentiment.store import Store
 
     store = Store(args.store)
-    model = SampledModel(BedrockAgentModel(store, budget_usd=args.budget_usd, temperature=0.0),
-                         samples=args.samples)
+    base = BedrockAgentModel(store, budget_usd=args.budget_usd, temperature=0.0)
+    model = SampledModel(base, samples=args.samples)
+    # The noise floor: the same full text through new sample numbers (new calls, not the
+    # cached answers of the `full` condition), at the same model and temperature.
+    rerun = SampledModel(ce.OffsetSamples(base, args.samples), samples=args.samples)
     articles = load_articles(args.documents, args.bucket, args.raw, args.limit)
     OUT.mkdir(parents=True, exist_ok=True)
     spent = store.spent_usd()
@@ -55,11 +59,14 @@ def run(args) -> None:
         document, summary = item
         symbol = document.symbols[0]
         rows = []
-        for condition, variant in ce.variants(document, summary).items():
+        inputs = ce.variants(document, summary)
+        inputs["full_rerun"] = inputs["full"]
+        for condition, variant in inputs.items():
+            asker = rerun if condition == "full_rerun" else model
             labels, agreement = {}, {}
             for feature in ce.FEATURES:
                 try:
-                    out = model.extract(feature, variant, symbol)
+                    out = asker.extract(feature, variant, symbol)
                 except ValueError as exc:  # no valid answer: recorded, not guessed
                     labels[feature] = None
                     agreement[f"{feature}.error"] = str(exc)[:80]
