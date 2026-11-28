@@ -26,6 +26,7 @@ integration waits for validated features ([ADR 0006](docs/decisions/0006-defer-e
 - **Graph diagrams:** [docs/orchestration.md](docs/orchestration.md)
 - **One real example through every step:** [docs/pipeline-walkthrough.md](docs/pipeline-walkthrough.md)
 - **Proof-of-concept results:** [docs/poc-report.md](docs/poc-report.md)
+- **Experiment, how much text do agents need:** [docs/context-sensitivity.md](docs/context-sensitivity.md)
 - **Where the data comes from:** [docs/data-provenance.md](docs/data-provenance.md)
 - **What's next:** [docs/roadmap.md](docs/roadmap.md)
 - **All docs:** [docs/README.md](docs/README.md)

@@ -27,9 +27,10 @@ what it said:
   `news_summary` and gets only the `event` and `relevance` specialists. It counts for event
   types, relevance, stories and coverage. It is excluded from every tone feature: story
   tone, per-source tone, factual and perceived tone, and the reading's numbers.
-  `rules.scores_tone` holds the rule. The context-sensitivity experiment
-  (`docs/context-sensitivity.md`) measures how far summary labels differ from full-text
-  labels.
+  `rules.scores_tone` holds the rule.
+  - **Evidence:** the context-sensitivity experiment ([context-sensitivity.md](../context-sensitivity.md),
+    165 articles). Summary labels match the full-text direction only 63% of the time
+    (κ 0.48), and the misses mostly drain sentiment to neutral rather than reversing it.
 - **Tone:** `tone_mean` is the mean of story tones, each story once.
   `tone_mean_documents` keeps the old definition, and `source_tone` gives the mean per
   source (news, filing, call_prepared, call_qa, social).

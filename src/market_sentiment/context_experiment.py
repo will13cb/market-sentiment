@@ -129,7 +129,8 @@ def breakdown(rows: list[dict], key: str, field: str = "event.direction") -> dic
     out: dict[str, dict[str, list[float]]] = {}
     for r in rows:
         f = full.get(r["article"])
-        if r["condition"] == "full" or not f or feature not in r["labels"]:
+        if r["condition"] == "full" or not f or feature not in r["labels"] \
+                or feature not in f["labels"]:
             continue
         same = float(r["labels"][feature][name] == f["labels"][feature][name])
         out.setdefault(str(r[key]), {}).setdefault(r["condition"], []).append(same)

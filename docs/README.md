@@ -10,6 +10,7 @@ assumption. ETFs, rates and macro come later; see
 | Page | What it covers |
 | --- | --- |
 | [pipeline-walkthrough.md](pipeline-walkthrough.md) | **One real example, step by step:** Apple's Q4 results and the Oct 28 FOMC meeting traced from collection through every agent and rule to an EDMP training row, with the real records |
+| [context-sensitivity.md](context-sensitivity.md) | **Experiment:** how much text the agents need. The same 165 articles from headline, summary, first 1,500 characters and full text; labels drain toward neutral as text shrinks, and confidence doesn't warn |
 | [poc-report.md](poc-report.md) | **Proof-of-concept results:** the full real-corpus run (10 stocks, 49 cutoffs, $4.87): agreement, order checks, quarantines, news noise, earnings-call and Fed findings, EDMP, limits |
 | [design.md](design.md) | **Start here.** The living design document: principles, architecture, what the agents measure, deterministic rules, coverage, snapshot fields, cost, testing, limitations |
 | [roadmap.md](roadmap.md) | **What's next:** the proof-of-concept steps (Fed and transcript subgraphs, first real-text run, EDMP, write-up), then the longer phases (label reliability, volume, EDMP, weighing) |

@@ -49,3 +49,7 @@ def test_compare_counts_flips_and_tone_differences():
     assert m["conditions"]["summary"]["fields"]["relevance.relevance"]["agreement"] == 0.5
     assert m["conditions"]["full"]["fields"]["event.direction"]["agreement"] == 1.0
     assert ce.breakdown(rows, "publisher")["p"]["headline"] == {"n": 2, "agreement": 0.5}
+    # A full-text answer that failed validation (no event labels) is skipped, not a crash.
+    broken = row("c", "full", "positive") | {"labels": {}}
+    assert ce.breakdown([*rows, broken, row("c", "headline", "positive")],
+                        "publisher")["p"]["headline"]["n"] == 2
