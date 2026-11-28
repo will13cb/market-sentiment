@@ -419,3 +419,12 @@ def test_reclean_rewrites_stored_news_as_a_new_run_and_retires_the_old():
     doc = json.loads(line)
     assert doc["text"] == "Synthetic headline\n\nSynthetic summary." and doc["text_kind"] == "summary"
     assert "news/documents/old-0001.jsonl" in s3.objects  # kept for audit
+
+
+def test_pdf_running_header_and_page_footer_are_removed():
+    header = "September 16, 2026 Chair's Press Conference FINAL"
+    pages = [f"{header}\nPage {i} of 3\nSynthetic sentence {i} continues" for i in (1, 2, 3)]
+    text = fed.strip_running_lines(pages)
+    assert header not in text and "Page" not in text
+    assert text == "Synthetic sentence 1 continues\nSynthetic sentence 2 continues\n" \
+                   "Synthetic sentence 3 continues"

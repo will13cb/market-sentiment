@@ -55,11 +55,27 @@ def _page_text(html: str) -> str:
     return html_to_text(between(html, 'id="article"', ('id="lastUpdate"', "<footer")))
 
 
+PAGE_FOOTER = re.compile(r"^\s*Page \d+ of \d+\s*$")
+
+
+def strip_running_lines(pages: list[str]) -> str:
+    """Join PDF pages without their running header and "Page n of m" footer, which would
+    otherwise sit in the middle of sentences (and break quote checks across pages). A
+    running header is a line that starts at least half of the pages."""
+    firsts = [p.strip().splitlines()[0].strip() for p in pages if p.strip()]
+    common = {line for line in firsts if firsts.count(line) >= max(2, len(pages) // 2)}
+    kept = [
+        line for page in pages for line in page.splitlines()
+        if line.strip() not in common and not PAGE_FOOTER.match(line)
+    ]
+    return "\n".join(kept)
+
+
 def _pdf_text(body: bytes) -> str:
     from pypdf import PdfReader  # optional dependency: pip install '.[collect]'
 
     reader = PdfReader(io.BytesIO(body))
-    return "\n".join(page.extract_text() or "" for page in reader.pages)
+    return strip_running_lines([page.extract_text() or "" for page in reader.pages])
 
 
 def collect(archive, http, *, meetings: int = 4, now: Callable[[], datetime] = lambda: datetime.now(UTC),

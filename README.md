@@ -17,6 +17,8 @@ integration waits for validated features ([ADR 0006](docs/decisions/0006-defer-e
 - **Design:** [docs/design.md](docs/design.md), the living design document, with
   [decision records](docs/decisions/README.md)
 - **Graph diagrams:** [docs/orchestration.md](docs/orchestration.md)
+- **One real example through every step:** [docs/pipeline-walkthrough.md](docs/pipeline-walkthrough.md)
+- **Proof-of-concept results:** [docs/poc-report.md](docs/poc-report.md)
 - **Where the data comes from:** [docs/data-provenance.md](docs/data-provenance.md)
 - **What's next:** [docs/roadmap.md](docs/roadmap.md)
 - **All docs:** [docs/README.md](docs/README.md)

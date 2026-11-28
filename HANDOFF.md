@@ -24,7 +24,9 @@ EDMP Postgres project (`will13cb/edmp_engine`).
   forum, retire. `market-sentiment-archive pull` brings S3 and the archive branch here.
 - Corpus: 10 stocks x 2 earnings windows (TSLA/XOM fixed), 4 FOMC meetings; about 70
   filing docs, 58 Fed sections, 344 news, 22 transcripts (2 from company IR files).
-- 81 offline tests, docs check clean. Live runs so far only on the synthetic set ($0.23).
+- 84 offline tests (+5 PostgreSQL tests with EDMP_TEST_DATABASE_URL), docs check clean.
+- EDMP connection: sql/, market-sentiment-load-edmp (ADR 0017); Fed snapshots load, stocks wait for EDMP assets.
+- Full real-corpus run: 49 cutoffs, $4.87 (outputs in git-ignored data/runs/poc).
 
 ## Next work, in order
 
