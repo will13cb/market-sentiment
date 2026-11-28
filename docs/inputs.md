@@ -156,9 +156,12 @@ this text scorer:
    time section).
 2. **One document, one stock, one score.** Scorers are stateless: each call sees one
    text and one symbol and returns a number. They store no rationale and never see
-   earlier scores. Saved model explanations can steer later choices regardless of the
-   evidence, and they can hide the model's own knowledge of what happened next, which
-   no timestamp check catches.
+   earlier scores. This is a **precaution, not an established result**: saved model
+   explanations *may* steer later choices regardless of the evidence. Whether they do
+   is an open research question. A stated reason also can't show that a score was free
+   of the model's own knowledge of what happened next, and no timestamp check catches
+   that. The rule is also justified on its own terms: stateless numeric scores are
+   checkable, cacheable and comparable across models.
 3. **Missing coverage is not neutral.** A stock with no documents gets count 0 and
    empty statistics. Small-cap stocks often have no coverage on most days.
 4. **Pin the scorer.** Never mix scorers or prompt versions across dates in one

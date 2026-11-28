@@ -81,7 +81,7 @@ The CLI writes `features.csv` from `features` and `evidence.jsonl` from `scored`
 
 - **No memory between calls.** Each scorer call sees one text and one symbol, and returns
   only a number (`Sentiment` allows a single `score` field). No rationale is stored or
-  passed on, so an earlier output can't steer a later one.
+  passed on, so an earlier output has no channel to influence a later one.
 - **Deterministic order.** Documents and symbols are sorted before scoring, so the same
   inputs give the same evidence and feature order.
 - **Errors stop the run.** There is no retry-with-another-agent and no neutral fallback.
