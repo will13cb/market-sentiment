@@ -6,23 +6,38 @@ consistent. Prompts and models are tuned against these labels, **never against r
 
 ## Workflow
 
-1. Draw the sample (stratified by stock and source type, deterministic):
+1. Draw the sample (stratified by stock, source type and full/summary text, deterministic).
+   The real corpus contains licensed text, so the sheet goes under the git-ignored `data/`:
 
    ```bash
-   python scripts/sample_eval_set.py --documents archive/documents/*.jsonl examples/documents.jsonl \
-     --max 150 --output eval/labels.template.jsonl
+   python scripts/sample_eval_set.py --documents data/archive/*/*/documents*.jsonl \
+     --max 150 --output data/eval/labels.template.jsonl
    ```
 
-2. Copy it to `eval/labels.jsonl` and fill in `labels` for each line, **without looking at
-   the agents' output first**. Leave a field `null` if you can't decide; it is then skipped.
+2. Copy it to `data/eval/labels.jsonl` and fill in `labels` for each line, **without looking
+   at the agents' output first**. Leave a field `null` if you can't decide; it is then skipped.
 3. Split: lines whose `split` is `tune` may be used to fix prompts; `held_out` lines are only
    for the final check.
 4. Run the pipeline on the same documents, then compare:
 
    ```bash
-   python scripts/agreement_report.py --labels eval/labels.jsonl --runs data/runs/*/ \
+   python scripts/agreement_report.py --labels data/eval/labels.jsonl --runs data/runs/*/ \
      --store data/store.sqlite
    ```
+
+5. **Ablation** (is the specialist split worth its cost?): the same labels against one
+   combined call per document, the Loughran–McDonald dictionary (download the Master
+   Dictionary CSV yourself into `data/lm/`; free for academic use, never committed) and,
+   with `transformers` installed, FinBERT:
+
+   ```bash
+   python scripts/ablation.py --labels data/eval/labels.jsonl \
+     --documents data/archive/*/*/documents*.jsonl --methods specialists combined lm \
+     --lm-dictionary data/lm/Loughran-McDonald_MasterDictionary.csv
+   ```
+
+   It reports accuracy and macro-F1 per field and LLM calls and cost per document, and
+   refuses to run until some lines are labelled.
 
 ## Fields
 
