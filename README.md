@@ -19,7 +19,7 @@ Current scope: **individual US stocks**. The data and features are destined for
 flowchart LR
     A[Documents + known events] --> B[prepare]
     B --> C[news / filing / social subgraphs<br/>feature specialists in parallel]
-    C --> D[link stories + relations]
+    C --> D[propose links, same-story agent,<br/>cluster stories, relations]
     D --> E[snapshots: features, fact vs perception,<br/>change over time, coverage]
     E --> F[reading agent]
     F --> G[JSONL outputs]
@@ -73,7 +73,7 @@ built-in price table. Claude Haiku 4.5
 | `--as-of` | one of these two | One or more cutoffs, ISO-8601 with timezone. Run oldest first. |
 | `--as-of-file` | | A file with one cutoff per line (for backfills) |
 | `--window-hours` | `24` | Lookback window `(as_of - window, as_of]` |
-| `--out-dir` | `data/runs` | One subfolder per cutoff with the four output files |
+| `--out-dir` | `data/runs` | One subfolder per cutoff with the five output files |
 | `--store` | `data/store.sqlite` | SQLite cache, spend ledger and snapshot history |
 | `--model` | `openai.gpt-oss-120b-1:0` | Bedrock model ID |
 | `--region` | `us-east-1` | Bedrock region |
@@ -105,10 +105,12 @@ of input means, and [docs/data-sources.md](docs/data-sources.md) for where to ge
 
 ## Outputs
 
-Per cutoff, `--out-dir/<YYYYMMDDTHHMMSSZ>/` contains:
+Per cutoff, `--out-dir/<YYYYMMDDTHHMMSSZ>/` contains five files:
 
 - `measurements.jsonl`: one record per (document, symbol) with all specialist labels,
   quotes and deterministic fields
+- `links.jsonl`: every story-link decision and how it was made (shared event ID,
+  identical text, or the same-story agent in both orders)
 - `stories.jsonl`: documents linked into stories
 - `relations.jsonl`: how each document relates to its story's anchor
 - `snapshots.jsonl`: one snapshot per symbol (fields in

@@ -1,6 +1,6 @@
 # 0002. LLMs label, code decides
 
-- **Status:** accepted
+- **Status:** accepted, amended by [0011](0011-llm-judged-story-linking.md) (story linking)
 - **Date:** 2026-11-28
 
 ## Context

@@ -3,7 +3,10 @@
 prepare (code)
   -> one subgraph per source type: news | filing | social
        each runs its feature specialists (LLM) in parallel, then validate (code)
-  -> link_stories (code)
+  -> propose_links (code): shared event IDs and identical text link directly; other
+     close, similar pairs become candidates
+  -> judge_link (LLM, both orders) per candidate pair: same story or not
+  -> build_stories (code): cluster confirmed links into stories
   -> relate (LLM, both orders) for documents in the same story
   -> build_snapshots (code): features, fact-vs-perception gap, change over time, coverage
   -> read (LLM, both orders) per symbol
@@ -27,6 +30,7 @@ from .prompts import PROMPT_VERSION
 from .schemas import (
     SOURCE_FEATURES,
     AgentSnapshot,
+    LinkDecision,
     Measurement,
     Reading,
     Relation,
@@ -44,6 +48,8 @@ class GraphState(TypedDict, total=False):
     eligible: list[Document]
     known_events: list[KnownEvent]
     measurements: Annotated[list[Measurement], operator.add]
+    links: Annotated[list[LinkDecision], operator.add]
+    candidates: list[tuple[str, str, str]]
     stories: list[Story]
     relations: Annotated[list[Relation], operator.add]
     snapshots: list[AgentSnapshot]
@@ -154,14 +160,46 @@ def build_graph(model: AgentModel):
             for document in state["eligible"]
             for symbol in sorted(set(document.symbols) & set(state["symbols"]))
         ]
-        return sends or ["link_stories"]
+        return sends or ["propose_links"]
 
-    def link_stories(state: GraphState):
+    def propose_links(state: GraphState):
         measurements = sorted(
             state.get("measurements", []), key=lambda m: (m.symbol, m.document_id)
         )
         texts = {d.document_id: d.text for d in state["eligible"]}
-        stories = analytics.link_stories(measurements, texts)
+        hard = analytics.hard_links(measurements)
+        return {
+            "links": hard,
+            "candidates": analytics.candidate_pairs(measurements, texts, hard),
+        }
+
+    def dispatch_links(state: GraphState):
+        docs = {d.document_id: d for d in state["eligible"]}
+        sends = [
+            Send("judge_link", {"symbol": symbol, "a": docs[a], "b": docs[b]})
+            for symbol, a, b in state.get("candidates", [])
+        ]
+        return sends or ["build_stories"]
+
+    def judge_link(payload: dict):
+        symbol, a, b = payload["symbol"], payload["a"], payload["b"]
+        forward = model.same_story(symbol, a, b).same_story
+        backward = model.same_story(symbol, b, a).same_story
+        return {
+            "links": [
+                LinkDecision(
+                    symbol=symbol, document_a=a.document_id, document_b=b.document_id,
+                    method="llm_both_orders",
+                    same_story=forward if forward == backward else None,
+                )
+            ]
+        }
+
+    def build_stories(state: GraphState):
+        measurements = sorted(
+            state.get("measurements", []), key=lambda m: (m.symbol, m.document_id)
+        )
+        stories = analytics.link_stories(measurements, state.get("links", []))
         by_id = {(m.symbol, m.document_id): m for m in measurements}
         identical = []
         for story in stories:
@@ -178,7 +216,7 @@ def build_graph(model: AgentModel):
                                  other_id=m.document_id, relation="repeats",
                                  method="identical_text")
                     )
-        return {"measurements": [], "stories": stories, "relations": identical}
+        return {"stories": stories, "relations": identical}
 
     def dispatch_relations(state: GraphState):
         docs = {d.document_id: d for d in state["eligible"]}
@@ -263,15 +301,19 @@ def build_graph(model: AgentModel):
     graph.add_node("prepare", prepare)
     for source_type in SOURCE_FEATURES:
         graph.add_node(source_type, build_source_subgraph(source_type, model))
-        graph.add_edge(source_type, "link_stories")
-    graph.add_node("link_stories", link_stories)
+        graph.add_edge(source_type, "propose_links")
+    graph.add_node("propose_links", propose_links)
+    graph.add_node("judge_link", judge_link)
+    graph.add_node("build_stories", build_stories)
     graph.add_node("relate", relate)
     graph.add_node("build_snapshots", build_snapshots)
     graph.add_node("read", read)
     graph.add_node("finalize", finalize)
     graph.add_edge(START, "prepare")
-    graph.add_conditional_edges("prepare", dispatch_sources, [*SOURCE_FEATURES, "link_stories"])
-    graph.add_conditional_edges("link_stories", dispatch_relations, ["relate", "build_snapshots"])
+    graph.add_conditional_edges("prepare", dispatch_sources, [*SOURCE_FEATURES, "propose_links"])
+    graph.add_conditional_edges("propose_links", dispatch_links, ["judge_link", "build_stories"])
+    graph.add_edge("judge_link", "build_stories")
+    graph.add_conditional_edges("build_stories", dispatch_relations, ["relate", "build_snapshots"])
     graph.add_edge("relate", "build_snapshots")
     graph.add_conditional_edges("build_snapshots", dispatch_readings, ["read", "finalize"])
     graph.add_edge("read", "finalize")

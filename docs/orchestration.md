@@ -3,8 +3,8 @@
 The pipeline is one LangGraph `StateGraph` built in
 [`src/market_sentiment/graph.py`](../src/market_sentiment/graph.py), with one compiled
 **subgraph per source type**. Fan-out uses LangGraph's `Send`: one subgraph run per
-(document, symbol) pair, one `relate` run per related document pair, and one `read` run per
-symbol. Parallel branches merge through list reducers and are sorted afterwards, so the
+(document, symbol) pair, one `judge_link` run per candidate pair, one `relate` run per
+related document pair, and one `read` run per symbol. Parallel branches merge through list reducers and are sorted afterwards, so the
 output order is deterministic. Why it is built this way: [design.md](design.md).
 
 ## Compiled graph
@@ -22,7 +22,7 @@ graph TD;
     prepare -.-> news_start
     prepare -.-> filing_start
     prepare -.-> social_start
-    prepare -.-> link_stories
+    prepare -.-> propose_links
     subgraph news
         news_start([start]) --> news_event[event] & news_fact[fact] & news_crowd[crowd] & news_relevance[relevance]
         news_event & news_fact & news_crowd & news_relevance --> news_validate[validate]
@@ -35,11 +35,14 @@ graph TD;
         social_start([start]) --> social_event[event] & social_fact[fact] & social_crowd[crowd] & social_relevance[relevance]
         social_event & social_fact & social_crowd & social_relevance --> social_validate[validate]
     end
-    news_validate --> link_stories
-    filing_validate --> link_stories
-    social_validate --> link_stories
-    link_stories -.-> relate
-    link_stories -.-> build_snapshots
+    news_validate --> propose_links
+    filing_validate --> propose_links
+    social_validate --> propose_links
+    propose_links -.-> judge_link
+    propose_links -.-> build_stories
+    judge_link --> build_stories
+    build_stories -.-> relate
+    build_stories -.-> build_snapshots
     relate --> build_snapshots
     build_snapshots -.-> read
     build_snapshots -.-> finalize
@@ -55,14 +58,17 @@ graph TD;
 | `news`, `filing`, `social` | subgraph | one `document` and one `symbol` | `measurements` (one record) | a specialist gives no valid answer after 3 attempts, or a quote fails the check |
 | `event`, `fact`, `crowd`, `relevance` | LLM, inside the subgraphs | the document and symbol | that feature's labels and a quote | (retries inside the model layer) |
 | `validate` | code, inside the subgraphs | all specialist outputs | a `Measurement` with `tone`, `credibility`, `flags` | a missing output or a failed quote check |
-| `link_stories` | code | `measurements`, document texts | `stories`, plus `repeats` relations for identical copies | |
+| `propose_links` | code | `measurements`, document texts | `links` that need no judgement (shared event ID, identical text) and `candidates` for the agent | |
+| `judge_link` | LLM, both orders | one candidate pair | one `LinkDecision`: linked only if both orders say same story; `same_story: null` if they disagree | no valid answer after 3 attempts |
+| `build_stories` | code | `measurements`, all `links` | `stories` (clusters of confirmed links), plus `repeats` relations for identical copies | |
 | `relate` | LLM, both orders | one story, its anchor and one later document | one `Relation`, `uncertain` if the two orders disagree | no valid answer after 3 attempts |
 | `build_snapshots` | code | measurements, stories, known events, `history` | one `AgentSnapshot` per symbol, without a reading | |
 | `read` | LLM, both orders | one snapshot's numbers and story labels (no text) | a reading, or none if the orders disagree | no valid answer after 3 attempts |
 | `finalize` | code | snapshots and readings | `results`, sorted by symbol | |
 
-If a step has nothing to fan out to (no eligible documents, no multi-document stories, no
-symbol with stories), the graph skips straight to the next code node.
+If a step has nothing to fan out to (no eligible documents, no candidate pairs, no
+multi-document stories, no symbol with stories), the graph skips straight to the next code
+node.
 
 ## Why a fixed graph with stateless agents
 

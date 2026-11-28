@@ -7,7 +7,7 @@ decision changes, add a new record that supersedes the old one, and update
 | # | Decision | Status |
 | --- | --- | --- |
 | 0001 | [Measure with source-then-feature agent subgraphs](0001-source-then-feature-subgraphs.md) | accepted |
-| 0002 | [LLMs label, code decides](0002-llms-label-code-decides.md) | accepted |
+| 0002 | [LLMs label, code decides](0002-llms-label-code-decides.md) | accepted, amended by 0011 |
 | 0003 | [Remove the single-scorer pipeline](0003-remove-single-scorer-pipeline.md) | accepted |
 | 0004 | [SQLite store for cache, spend ledger and history](0004-sqlite-store.md) | accepted |
 | 0005 | [GPT-OSS-120B as the default model](0005-gpt-oss-120b-default.md) | accepted |
@@ -16,6 +16,7 @@ decision changes, add a new record that supersedes the old one, and update
 | 0008 | [Coverage measures and a sufficiency flag](0008-coverage-and-sufficiency.md) | accepted |
 | 0009 | [Accept near-verbatim quotes](0009-near-verbatim-quote-check.md) | accepted |
 | 0010 | [Flag prompt injection; social posts are never factual](0010-flag-injection-social-not-factual.md) | accepted |
+| 0011 | [Story linking: code proposes, the LLM decides, code clusters](0011-llm-judged-story-linking.md) | accepted |
 
 Template for a new record: copy any file, set the next number, and fill in **Status**
 (proposed, accepted, superseded by NNNN), **Date**, **Context**, **Decision** and

@@ -71,6 +71,10 @@ class RelationLabel(_Strict):
     relation: Literal["confirms", "contradicts", "adds_new", "repeats", "unrelated"]
 
 
+class SameStory(_Strict):
+    same_story: bool
+
+
 class Reading(_Strict):
     direction: Literal["bullish", "bearish", "neutral", "mixed"]
     confidence: Literal["low", "medium", "high"]
@@ -100,6 +104,17 @@ class Measurement(_Strict):
     crowd: CrowdFeatures | None
     relevance: RelevanceFeatures
     tone: float = Field(ge=-1, le=1)
+
+
+class LinkDecision(_Strict):
+    """Whether two documents about one symbol belong to the same story, and how we know."""
+
+    symbol: str
+    document_a: str
+    document_b: str
+    method: Literal["shared_event_id", "identical_text", "llm_both_orders"]
+    # None when the two orders disagreed: treated as not linked.
+    same_story: bool | None
 
 
 class Relation(_Strict):

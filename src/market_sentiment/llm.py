@@ -16,8 +16,14 @@ from typing import Callable, Protocol
 from pydantic import BaseModel, ValidationError
 
 from .models import Document
-from .prompts import PROMPT_VERSION, extraction_prompt, reading_prompt, relation_prompt
-from .schemas import FEATURE_MODELS, Reading, RelationLabel
+from .prompts import (
+    PROMPT_VERSION,
+    extraction_prompt,
+    reading_prompt,
+    relation_prompt,
+    same_story_prompt,
+)
+from .schemas import FEATURE_MODELS, Reading, RelationLabel, SameStory
 from .store import Store
 
 DEFAULT_MODEL = "openai.gpt-oss-120b-1:0"
@@ -43,6 +49,10 @@ class AgentModel(Protocol):
     name: str
 
     def extract(self, feature: str, document: Document, symbol: str) -> BaseModel: ...
+
+    def same_story(
+        self, symbol: str, first: Document, second: Document
+    ) -> SameStory: ...
 
     def relate(
         self, symbol: str, earlier: Document, later: Document, later_first: bool
@@ -155,6 +165,10 @@ class BedrockAgentModel:
                 raise ValueError(f"quote not found in {document.document_id}")
 
         return self._json(f"extract:{feature}", prompt, FEATURE_MODELS[feature], check)
+
+    def same_story(self, symbol, first, second):
+        prompt = same_story_prompt(symbol, first.text, second.text)
+        return self._json("same_story", prompt, SameStory)
 
     def relate(self, symbol, earlier, later, later_first):
         prompt = relation_prompt(symbol, earlier.text, later.text, later_first)
@@ -316,6 +330,10 @@ class StubAgentModel:
         if document.source_type != "social":
             stance = "neutral"
         return FEATURE_MODELS["relevance"](relevance=relevance, stance=stance, quote=quote)
+
+    def same_story(self, symbol, first, second):
+        kinds = {self.extract("event", d, symbol).event_type for d in (first, second)}
+        return SameStory(same_story=len(kinds) == 1 and "other" not in kinds)
 
     def relate(self, symbol, earlier, later, later_first):
         if _normalise(earlier.text) == _normalise(later.text):

@@ -4,7 +4,7 @@
 recorded in the [decision records](decisions/README.md); add a new record when a
 decision changes, and update this page to match.
 
-Last updated: 2026-11-28 · prompts `agents-v1` · rules `rules-1` · snapshot schema `agents-1`
+Last updated: 2026-11-28 · prompts `agents-v2` · rules `rules-2` · snapshot schema `agents-1`
 
 ## 1. Purpose and scope
 
@@ -24,9 +24,12 @@ predicts returns ([weighing.md](weighing.md)), and loading into EDMP
 
 ## 2. Principles
 
-1. **LLMs label, code decides.** A model only reads text and picks labels from closed
-   lists, plus a quote. Every count, average, threshold, link and flag is deterministic
-   code in `rules.py` and `analytics.py` ([ADR 0002](decisions/0002-llms-label-code-decides.md)).
+1. **LLMs read, code combines.** A model reads text and picks labels from closed lists,
+   plus a quote, or answers a yes/no reading question such as "same story?". Every count,
+   average, subtraction, threshold, cluster and flag across documents is deterministic
+   code in `rules.py` and `analytics.py`
+   ([ADR 0002](decisions/0002-llms-label-code-decides.md),
+   [ADR 0011](decisions/0011-llm-judged-story-linking.md)).
 2. **No stored reasons.** Outputs reject extra fields, so no model-written rationale is
    kept or passed to a later step. Quotes are checked against the text. This is a
    precaution: whether stored reasons steer later choices is an open research question
@@ -60,8 +63,10 @@ flowchart TB
     subgraph social["social subgraph"]
         s1["event"] & s2["fact"] & s3["crowd"] & s4["relevance"] --> sv["validate (code)"]
     end
-    news & filing & social --> link["link_stories (code)"]
-    link --> relate["relate (LLM, both orders)"]
+    news & filing & social --> propose["propose_links (code)<br/>event IDs, identical text,<br/>candidate pairs"]
+    propose --> judge["judge_link (LLM, both orders)<br/>same story?"]
+    judge --> build["build_stories (code)<br/>cluster confirmed links"]
+    build --> relate["relate (LLM, both orders)"]
     relate --> snap["build_snapshots (code)<br/>features, fact vs perception,<br/>change over time, coverage"]
     store[("SQLite store<br/>cache, spend, history")] -.-> snap
     snap --> read["read (LLM, both orders)"]
@@ -79,7 +84,7 @@ Node by node, with the graph exactly as LangGraph compiles it:
 | `prompts.py` | One prompt per source type and feature, plus relation and reading prompts. `PROMPT_VERSION` |
 | `llm.py` | `AgentModel` interface: Bedrock Converse model (cache, retries, quote check, budget) and an offline stub |
 | `rules.py` | Every deterministic rule, versioned by `RULES_VERSION` |
-| `analytics.py` | Story linking, snapshot features, coverage, the reading payload |
+| `analytics.py` | Link proposals and story clustering, snapshot features, coverage, the reading payload |
 | `graph.py` | The LangGraph graph and the source subgraphs |
 | `store.py` | SQLite: LLM cache, spend ledger, snapshot history |
 | `cli.py` | Runs one or more cutoffs (oldest first) and writes output files |
@@ -102,7 +107,7 @@ Every specialist also returns a `quote`. Deterministic fields added by `validate
 `credibility` (official, established_news, other_news, social), `tone`, `flags`, the
 text hash, availability time, `engagement` and the model and prompt versions.
 
-## 5. Deterministic rules (`rules.py`, `rules-1`)
+## 5. Deterministic rules (`rules.py`, `rules-2`)
 
 | Rule | Value | Used for |
 | --- | --- | --- |
@@ -113,19 +118,31 @@ text hash, availability time, `engagement` and the model and prompt versions.
 | `INTENSITY_SCORE` | low 1/3, medium 2/3, high 1 | Crowd intensity mean |
 | `FACTUAL_CLAIMS`, `FACTUAL_SOURCE_TYPES` | `confirmed_fact` from news or filings; filings always | Fact side of the fact-vs-perception gap. Social posts are never factual. |
 | `DIVERGENCE_THRESHOLD` | 0.5 | Flags the gap as divergent |
-| `LINK_JACCARD_THRESHOLD` | 0.5 (word trigrams) | Story linking by similar text |
-| `LINK_SAME_TYPE_HOURS`, `LINK_SAME_TYPE_EXCLUDED` | 24 h; not for `other` and `macro` | Story linking by same event type |
+| `LINK_CANDIDATE_HOURS`, `LINK_CANDIDATE_JACCARD` | 24 h; same event type or trigram Jaccard ≥ 0.2 | Which pairs the same-story agent is asked about |
+| `LINK_MAX_CANDIDATES` | 30 per symbol, most similar first | Bounds the cost of link judging |
 | `EXPECTED_SOURCES` | per event type, e.g. earnings: filing, news, social | Source breadth |
-| `SUFFICIENCY` | ≥ 3 documents; known-event coverage, story coverage and breadth ≥ 0.5 | The sufficiency flag |
+| `SUFFICIENCY` | ≥ 3 documents; known-event coverage, story coverage and breadth ≥ 0.5 | The sufficiency flag. **Uncalibrated assumptions**, chosen in advance, not fitted. |
 
 Change any value, and bump `RULES_VERSION`. Snapshot history only compares snapshots
 computed under the same rules, prompts, model and window.
 
 ## 6. Stories, relations and coverage
 
-**Linking** (code). Within one symbol, documents join a story when they share an
-event ID, have identical text, have similar text (trigram Jaccard ≥ 0.5), or have the
-same event type within 24 hours. The earliest document anchors the story.
+**Linking: code proposes, the LLM decides, code clusters**
+([ADR 0011](decisions/0011-llm-judged-story-linking.md)). Within one symbol:
+
+1. **Code links** documents that share an event ID or have identical text. No judgement
+   is needed.
+2. **Code proposes** other pairs within 24 hours that have the same event type or similar
+   wording (trigram Jaccard ≥ 0.2), most similar first, at most 30 per symbol.
+3. **The same-story agent** judges each candidate pair twice, with the texts swapped.
+   The pair is linked only if both answers are yes. If they disagree, it is not linked and
+   is recorded with `same_story: null`.
+4. **Code clusters** the confirmed links into stories (union-find). The earliest
+   document anchors each story.
+
+Every decision is written to `links.jsonl` with its method (`shared_event_id`,
+`identical_text`, `llm_both_orders`).
 
 **Relations** (LLM, plus code for identical copies). Each later member is compared with
 the anchor: `confirms`, `contradicts`, `adds_new`, `repeats`, `unrelated`. An identical
@@ -139,7 +156,7 @@ twice, with the two texts in swapped positions. Disagreement gives `uncertain`.
 | Known-event coverage | Share of known events (from `events.jsonl`) in the window that at least one scored document links to by `event_ids`. Checkable against official records. |
 | Story-count estimate | Chapman capture–recapture, with professional sources (news and filings) and social posts as the two captures. Gives the estimated total number of stories, a 95% range, and observed ÷ estimated. **It assumes independent captures, which social media reacting to news violates, so treat it as rough.** |
 | Source breadth | Per story, the share of `EXPECTED_SOURCES` present, averaged over stories |
-| Sufficiency | False if there are fewer than 3 documents or any measure that could be computed falls below 0.5. Reasons are listed. A measure that can't be computed neither passes nor fails. |
+| Sufficiency | False if there are fewer than 3 documents or any measure that could be computed falls below 0.5. Reasons are listed. A measure that can't be computed neither passes nor fails. The thresholds are uncalibrated assumptions: tune them against the hand-labelled set or outcomes, and bump `RULES_VERSION` when they change. |
 
 ## 7. Snapshot output (`agents-1`)
 
@@ -159,7 +176,8 @@ One snapshot per requested symbol and cutoff, in `snapshots.jsonl`:
 | `coverage` | The coverage measures above: `known_events_in_window`, `known_event_coverage`, `observed_stories`, `estimated_total_stories`, `estimated_total_low`, `estimated_total_high`, `story_coverage_estimate`, `source_breadth`, `sufficient`, `insufficient_reasons`, `rules_version` |
 | `reading`, `reading_order_stable` | The reading agent's `direction`, `confidence` and `key_driver_story_ids`. It sees numbers and labels only, never text. It is withheld (empty) when two orderings disagree. |
 
-The run also writes `measurements.jsonl`, `stories.jsonl` and `relations.jsonl`, so every
+The run also writes `measurements.jsonl`, `links.jsonl`, `stories.jsonl` and
+`relations.jsonl`, so every
 snapshot can be traced to its documents and quotes.
 
 ## 8. Models, cost and storage
@@ -168,20 +186,28 @@ snapshot can be traced to its documents and quotes.
   per million tokens ([ADR 0005](decisions/0005-gpt-oss-120b-default.md)). It can be
   switched per run with `--model`. Claude Haiku 4.5 is available on the account as a
   quality reference, at about 7x the price.
-- **Calls per run:** 3–4 specialists per (document, symbol), 2 per related document
-  pair, 2 per symbol reading. Invalid answers are retried up to 3 times, then the run stops.
+- **Calls per run:** 3–4 specialists per (document, symbol), 2 per candidate link pair,
+  2 per related document pair, 2 per symbol reading. Invalid answers are retried up to 3 times, then the run stops.
 - **Budget:** `--budget-usd` (default $10) caps total spend recorded in the store. Before
   each call, a worst-case estimate is reserved, so parallel calls can't overshoot.
 - **Store:** `data/store.sqlite` holds the cache (keyed by model, prompt, attempt and
   prompt version), the spend ledger and snapshot history. It is git-ignored.
 
-**First live runs** (2026-11-28, synthetic set, two days): 14 + 7 measurements. Across
-the aborted first attempt and the full run, 167 calls (about 70k input and 61k output
-tokens, mostly GPT-OSS reasoning) cost **$0.047** in total; the full two-day run took
-36 seconds. An identical rerun
-cost $0.00 from the cache. Findings fed back into the design:
-[ADR 0009](decisions/0009-near-verbatim-quote-check.md) (quotes) and
-[ADR 0010](decisions/0010-flag-injection-social-not-factual.md) (a prompt-injection post).
+**Live runs** (2026-11-28, synthetic set, two days, 14 + 7 measurements). Total spend
+across every run so far: 274 calls, **$0.075**. A full two-day run takes about 36 seconds
+and costs about $0.03; an identical rerun costs $0.00 from the cache.
+
+| Run | What changed | Findings |
+| --- | --- | --- |
+| 1 (`agents-v1`, `rules-1`) | first live run | Quote slips stopped the run ([ADR 0009](decisions/0009-near-verbatim-quote-check.md)). A prompt-injection post was partly obeyed ([ADR 0010](decisions/0010-flag-injection-social-not-factual.md)). 1 of 6 readings was withheld as order-unstable. |
+| 2 (`agents-v2`, `rules-2`) | same-story agent for linking ([ADR 0011](decisions/0011-llm-judged-story-linking.md)) | Correctly joined the sarcastic AAPL post to the earnings story and the NVDA hype post to the chip launch, and kept unrelated posts apart. Missed "Azure +34%… loading up on MSFT", which was never proposed as a candidate. **3 of 6 readings were withheld.** **Labels varied between fresh runs**: on the same text and prompt, the MSFT Reddit post went from `mixed` to `positive` and the 8-K from `medium` to `large`, moving MSFT's fact-vs-perception gap from +0.22 to +1.33. |
+
+What run 2 means: with one sample per question, the both-orders check can't tell an
+order effect from ordinary sampling noise, and single-sample labels are noisier than one
+run suggests. The cache makes any one run reproducible, but it doesn't make it right.
+Next steps, in order: (1) measure label agreement against a hand-labelled set and between
+repeated samples; (2) ask each order several times, or lower the sampling temperature if
+the model supports it, and include that in the cache key; (3) only then compare models.
 
 ## 9. Testing
 
@@ -197,8 +223,11 @@ cost $0.00 from the cache. Findings fed back into the design:
 
 - The synthetic set is small and fictional. Real labelling quality needs a hand-labelled
   sample, with per-field agreement for GPT-OSS against Claude Haiku 4.5.
-- Story linking is heuristic. Over-merges show up as `unrelated` relations, but stories
-  are not split automatically.
+- Labels vary between fresh runs of the same prompt (live run 2), and the order check uses
+  one sample per order, so it can't separate order effects from sampling noise.
+- Story linking only judges pairs that code proposes. A same-story pair outside 24 hours,
+  or with a different event type and different wording, is never asked about.
+- The sufficiency thresholds and the candidate filters are uncalibrated assumptions.
 - Capture–recapture independence is violated by design (social posts react to news).
 - Injection detection is a pattern list: it catches the obvious cases, not adversarial ones.
 - `magnitude` relies on the model following a size rubric. Check it against hand labels.

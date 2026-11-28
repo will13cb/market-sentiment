@@ -18,6 +18,8 @@ belongs where it can be validated out of sample.
   forward on new data before believing any edge.
 - Compare weightings by **information coefficient**. Judge finalists by
   cost-adjusted returns and stability across folds, always against the same baselines.
+- History is fine as **numbers**. Whether an LLM should also see its **own earlier
+  verdicts or reasons** is tested as a separate memory arm, not assumed either way.
 
 ## 1. Three layers, one job each
 
@@ -162,7 +164,43 @@ The project has two things to adjust, judged by different evidence:
 If extraction prompts are tuned on returns, the measurement layer quietly becomes a
 return predictor, and measuring and weighing are no longer separate.
 
-## 8. What about reinforcement learning?
+## 8. History inputs and an optional memory arm
+
+"Yesterday's outputs" covers three different things. They are handled differently:
+
+| Input | Allowed? | How |
+| --- | --- | --- |
+| **Earlier numbers**: snapshots and features as of earlier dates (`tone_change`, event counts, coverage) | **Yes** | Point-in-time, produced the same way every day. Lagged features are normal model inputs. The store's history already provides them. |
+| **Realized outcomes** of earlier decisions | **Only inside the prequential loop** | Usable once realized before the new decision time. Each update is a tuning step: it follows the walk-forward protocol and counts in the trial log. |
+| **The model's own earlier verdicts or reasons** (for an LLM learner) | **Not in the default path; tested in a memory arm** | Whether stored reasons steer later judgements is an open research question, not an established effect. The practical costs are certain: results depend on replay order, and a change on one date flows into every later date. |
+
+**Default (stateless) arm.** Every call sees point-in-time numbers and labels only, never
+its own earlier outputs. Dates run in any order and in parallel, and the cache key is the
+prompt.
+
+**Memory arm (experimental).** Identical, plus the learner's own earlier output in its
+context. It is valid only under these rules:
+
+1. **Same everything else:** the same documents, model, prompt version, walk-forward folds
+   and lockbox as the default arm. The memory is the only difference.
+2. **Strict replay order:** dates are processed oldest first. The cache key includes the
+   memory contents, so a replay reproduces exactly.
+3. **Memory format fixed in advance:** verdicts only, verdicts plus reasons, or reasons
+   only. Each format is a separate arm and a separate trial.
+4. **A placebo arm:** the same amount of memory, taken from a different date or stock. If
+   real and placebo memory change results equally, the effect comes from extra text in
+   context, not from the learner's own past.
+5. **Measured, not assumed:** compare out of sample on IC, cost-adjusted returns and
+   stability. Also measure **persistence**: how much today's verdict follows yesterday's
+   beyond what the evidence explains.
+6. **Stateless stays the default** until the memory arm beats it out of sample.
+
+Planned and reported as its own study (arms, placebo and metrics fixed before results are
+seen), this comparison would also be a legitimate applied test of the confabulation
+hypothesis. Results from the default pipeline alone can't serve that purpose, because it
+was designed around the hypothesis.
+
+## 9. What about reinforcement learning?
 
 Full RL is for sequential decisions where actions change what happens next. Weighing
 news doesn't work like that: a weight of 0.8 instead of 0.3 changes neither the next
@@ -186,7 +224,7 @@ policy learns to exploit backtest quirks.
   fine-tuned model, or the test period leaks into the weights. And rewarding outputs
   on noisy returns may reinforce whatever reasons happened to coincide with profit.
 
-## 9. Order of work
+## 10. Order of work
 
 Move to the next step only after the previous one beats the baselines out of sample,
 through the same loop:
@@ -197,7 +235,9 @@ through the same loop:
 4. A contextual bandit, if adapting over time helps
 5. RL, at the portfolio layer only
 
-## 10. Open question: where the harness lives
+Each step can be run as a stateless arm and, optionally, a memory arm (section 8).
+
+## 11. Open question: where the harness lives
 
 EDMP already has folds, an embargo, trading costs and calibration checks. The nested
 loop, the lockbox, the trial log and the IC reporting probably belong **in an upgraded

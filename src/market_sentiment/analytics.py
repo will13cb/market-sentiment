@@ -1,4 +1,4 @@
-"""Deterministic analytics: story linking, snapshot features, coverage.
+"""Deterministic analytics: link proposals and clustering, snapshot features, coverage.
 
 No LLM calls and no I/O. Inputs are validated measurements; every threshold comes from
 `rules.py`.
@@ -13,7 +13,7 @@ from statistics import mean, pstdev
 
 from . import rules
 from .models import KnownEvent
-from .schemas import AgentSnapshot, Coverage, Measurement, Relation, Story
+from .schemas import AgentSnapshot, Coverage, LinkDecision, Measurement, Relation, Story
 
 PROFESSIONAL_SOURCES = {"news", "filing"}
 
@@ -44,44 +44,94 @@ def scored(measurements: list[Measurement]) -> list[Measurement]:
 
 
 # --- Story linking -----------------------------------------------------------------
+# Code proposes, the same-story agent decides, code clusters.
 
 
-def link_stories(measurements: list[Measurement], texts: dict[str, str]) -> list[Story]:
-    """Group one symbol's documents into stories (union-find over linking rules)."""
-    stories: list[Story] = []
-    by_symbol: dict[str, list[Measurement]] = {}
+def _by_symbol(measurements: list[Measurement]) -> dict[str, list[Measurement]]:
+    groups: dict[str, list[Measurement]] = {}
     for m in scored(measurements):
-        by_symbol.setdefault(m.symbol, []).append(m)
-    for symbol, items in sorted(by_symbol.items()):
-        items = sorted(items, key=lambda m: m.document_id)
-        parent = list(range(len(items)))
+        groups.setdefault(m.symbol, []).append(m)
+    return {k: sorted(v, key=lambda m: m.document_id) for k, v in sorted(groups.items())}
 
-        def find(i: int) -> int:
-            while parent[i] != i:
-                parent[i] = parent[parent[i]]
-                i = parent[i]
-            return i
 
+def _components(ids: list[str], pairs: list[tuple[str, str]]) -> dict[str, str]:
+    """Union-find: map each id to its component root."""
+    parent = {i: i for i in ids}
+
+    def find(i: str) -> str:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for a, b in pairs:
+        parent[find(b)] = find(a)
+    return {i: find(i) for i in ids}
+
+
+def hard_links(measurements: list[Measurement]) -> list[LinkDecision]:
+    """Links that need no judgement: a shared event ID or identical text."""
+    links = []
+    for symbol, items in _by_symbol(measurements).items():
         for i, a in enumerate(items):
-            for j in range(i + 1, len(items)):
-                b = items[j]
-                linked = (
-                    set(a.event_ids) & set(b.event_ids)
-                    or a.text_sha256 == b.text_sha256
-                    or jaccard(texts[a.document_id], texts[b.document_id])
-                    >= rules.LINK_JACCARD_THRESHOLD
-                    or (
-                        a.event.event_type == b.event.event_type
-                        and a.event.event_type not in rules.LINK_SAME_TYPE_EXCLUDED
-                        and abs(a.available_at - b.available_at)
-                        <= timedelta(hours=rules.LINK_SAME_TYPE_HOURS)
-                    )
+            for b in items[i + 1 :]:
+                method = (
+                    "shared_event_id" if set(a.event_ids) & set(b.event_ids)
+                    else "identical_text" if a.text_sha256 == b.text_sha256
+                    else None
                 )
-                if linked:
-                    parent[find(j)] = find(i)
-        groups: dict[int, list[Measurement]] = {}
-        for i, m in enumerate(items):
-            groups.setdefault(find(i), []).append(m)
+                if method:
+                    links.append(LinkDecision(symbol=symbol, document_a=a.document_id,
+                                              document_b=b.document_id, method=method,
+                                              same_story=True))
+    return links
+
+
+def candidate_pairs(
+    measurements: list[Measurement], texts: dict[str, str], hard: list[LinkDecision]
+) -> list[tuple[str, str, str]]:
+    """Pairs worth asking the same-story agent about: (symbol, document_a, document_b).
+
+    Skips pairs already joined by hard links. Keeps pairs close in time with the same
+    event type or similar wording, most similar first, at most LINK_MAX_CANDIDATES per
+    symbol.
+    """
+    out = []
+    for symbol, items in _by_symbol(measurements).items():
+        roots = _components(
+            [m.document_id for m in items],
+            [(link.document_a, link.document_b) for link in hard if link.symbol == symbol],
+        )
+        scored_pairs = []
+        for i, a in enumerate(items):
+            for b in items[i + 1 :]:
+                if roots[a.document_id] == roots[b.document_id]:
+                    continue
+                if abs(a.available_at - b.available_at) > timedelta(
+                    hours=rules.LINK_CANDIDATE_HOURS
+                ):
+                    continue
+                similarity = jaccard(texts[a.document_id], texts[b.document_id])
+                if (a.event.event_type == b.event.event_type
+                        or similarity >= rules.LINK_CANDIDATE_JACCARD):
+                    scored_pairs.append((-similarity, a.document_id, b.document_id))
+        for _, a_id, b_id in sorted(scored_pairs)[: rules.LINK_MAX_CANDIDATES]:
+            out.append((symbol, a_id, b_id))
+    return out
+
+
+def link_stories(measurements: list[Measurement], links: list[LinkDecision]) -> list[Story]:
+    """Cluster scored documents into stories using only confirmed links."""
+    stories: list[Story] = []
+    for symbol, items in _by_symbol(measurements).items():
+        roots = _components(
+            [m.document_id for m in items],
+            [(link.document_a, link.document_b) for link in links
+             if link.symbol == symbol and link.same_story],
+        )
+        groups: dict[str, list[Measurement]] = {}
+        for m in items:
+            groups.setdefault(roots[m.document_id], []).append(m)
         for members in groups.values():
             members.sort(key=lambda m: (m.available_at, m.document_id))
             ids = sorted(m.document_id for m in members)

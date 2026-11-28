@@ -5,16 +5,25 @@ from datetime import datetime, timedelta
 import pytest
 
 from market_sentiment import build_graph, rules
-from market_sentiment.analytics import capture_recapture, coverage, link_stories, snapshot
+from market_sentiment.analytics import (
+    candidate_pairs,
+    capture_recapture,
+    coverage,
+    hard_links,
+    link_stories,
+    snapshot,
+)
 from market_sentiment.llm import StubAgentModel
 from market_sentiment.models import KnownEvent
 from market_sentiment.schemas import (
     EventFeatures,
     FactFeatures,
+    LinkDecision,
     Measurement,
     Reading,
     RelationLabel,
     RelevanceFeatures,
+    SameStory,
 )
 
 from .conftest import DAY1, DAY2, ROOT, doc, load
@@ -64,31 +73,55 @@ def test_capture_recapture_chapman():
     assert capture_recapture(3, 0, 0, 3) == (None, None, None)
 
 
-def test_story_linking_rules():
-    texts = {"a": "Apple reported revenue.", "b": "different words entirely here",
-             "c": "Apple reported revenue.", "d": "unrelated text about a lawsuit",
-             "e": "mention only"}
+def test_hard_links_and_clustering():
     ms = [
         measurement("a", event_ids=["e1"]),
         measurement("b", event_ids=["e1"]),                        # shared event ID
         measurement("c", sha="a", hours=30),                       # identical text
-        measurement("d", event_type="legal_regulatory", hours=1),  # different type
+        measurement("d", event_type="legal_regulatory", hours=1),  # unrelated
         measurement("e", relevance="mention"),                     # excluded
     ]
-    stories = link_stories(ms, texts)
+    links = hard_links(ms)
+    assert {(x.document_a, x.document_b, x.method) for x in links} == {
+        ("a", "b", "shared_event_id"), ("a", "c", "identical_text")}
+    stories = link_stories(ms, links)
     assert sorted(s.document_ids for s in stories) == [["a", "b", "c"], ["d"]]
     assert stories[0].anchor_id == "a"
 
 
-def test_same_type_links_within_window_only():
-    texts = {k: f"text {k} words here" for k in "abc"}
-    ms = [measurement("a"), measurement("b", hours=23), measurement("c", hours=50)]
-    assert sorted(len(s.document_ids) for s in link_stories(ms, texts)) == [1, 2]
+def test_candidates_are_close_similar_and_not_already_linked():
+    texts = {"a": "apple cut iphone orders by ten percent", "b": "apple cut iphone orders",
+             "c": "apple cut iphone orders by ten percent again", "d": "lawsuit filed today",
+             "e": "apple results"}
+    ms = [
+        measurement("a", event_type="product"),
+        measurement("b", event_type="product", hours=23),       # same type, in time
+        measurement("c", event_type="product", hours=50),       # too late
+        measurement("d", event_type="legal_regulatory", hours=1),  # different, dissimilar
+        measurement("e", event_ids=["x"]), measurement("f", event_ids=["x"]),  # hard-linked
+    ]
+    texts["f"] = "apple results again"
+    pairs = candidate_pairs(ms, texts, hard_links(ms))
+    assert ("AAPL", "a", "b") in pairs
+    assert not any("c" in p[1:] and "a" in p[1:] for p in pairs)
+    assert ("AAPL", "e", "f") not in pairs and ("AAPL", "a", "d") not in pairs
+
+
+def test_only_confirmed_links_merge_stories():
+    ms = [measurement("a"), measurement("b", hours=1), measurement("c", hours=2)]
+    decisions = [
+        LinkDecision(symbol="AAPL", document_a="a", document_b="b",
+                     method="llm_both_orders", same_story=True),
+        LinkDecision(symbol="AAPL", document_a="a", document_b="c",
+                     method="llm_both_orders", same_story=None),  # orders disagreed
+    ]
+    assert sorted(s.document_ids for s in link_stories(ms, decisions)) == [["a", "b"], ["c"]]
 
 
 def test_coverage_and_sufficiency():
     ms = [measurement("a", event_ids=["e1"]), measurement("b", source_type="social", hours=1)]
-    stories = link_stories(ms, {"a": "x y z", "b": "x y z"})
+    stories = link_stories(ms, [LinkDecision(symbol="AAPL", document_a="a", document_b="b",
+                                             method="llm_both_orders", same_story=True)])
     events = [
         KnownEvent(event_id="e1", symbol="AAPL", event_type="earnings", available_at=T0,
                    source="cal"),
@@ -108,7 +141,7 @@ def test_fact_perception_gap_and_change_over_time():
         measurement("s", source_type="social", claim="opinion", direction="negative",
                     engagement=50),
     ]
-    stories = link_stories(ms, {"f": "a b c", "s": "d e f"})
+    stories = link_stories(ms, [])
     first = snapshot("AAPL", T0 + timedelta(hours=1), 24, "m", ms, stories, [], [])
     assert first.factual_tone == 1.0 and first.perceived_tone == -1.0
     assert first.fact_perception_gap == -2.0 and first.fact_perception_divergent
@@ -161,6 +194,9 @@ def test_injection_and_factual_rules():
 class OrderSensitive(StubAgentModel):
     """Answers differently depending on the order of inputs."""
 
+    def same_story(self, symbol, first, second):
+        return SameStory(same_story=first.document_id < second.document_id)
+
     def relate(self, symbol, earlier, later, later_first):
         return RelationLabel(relation="contradicts" if later_first else "confirms")
 
@@ -172,6 +208,8 @@ class OrderSensitive(StubAgentModel):
 
 def test_order_sensitive_answers_are_not_trusted():
     result = run(model=OrderSensitive())
+    judged = [x for x in result["links"] if x.method == "llm_both_orders"]
+    assert judged and all(x.same_story is None for x in judged)  # never merged
     llm_relations = [r for r in result["relations"] if r.method == "llm_both_orders"]
     assert llm_relations and all(r.relation == "uncertain" for r in llm_relations)
     multi = [s for s in result["results"] if s.story_count > 1]
@@ -212,7 +250,7 @@ def test_cli_backfill_uses_history(tmp_path):
     subprocess.run(cmd, check=True, capture_output=True, text=True)
     day2 = (out / "20261110T230000Z" / "snapshots.jsonl").read_text().splitlines()
     assert len(day2) == 3 and all('"previous_as_of":"2026-11-09T23:00:00Z"' in s for s in day2)
-    for name in ("measurements", "stories", "relations", "snapshots"):
+    for name in ("measurements", "links", "stories", "relations", "snapshots"):
         assert (out / "20261109T230000Z" / f"{name}.jsonl").exists()
 
 
