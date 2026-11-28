@@ -240,3 +240,14 @@ def test_trace_records_calls_without_text(store, tmp_path):
     assert summary["llm_calls"] == 6 and summary["cache_hits"] == 3
     assert summary["by_stage"]["extract:event"]["calls"] == 6
     assert "gantt" in view.gantt(view.load(tmp_path), "AAPL")
+
+
+def test_every_route_and_feature_has_a_prompt():
+    from market_sentiment.prompts import FEATURE_FIELDS, SOURCE_GUIDANCE, extraction_prompt
+    from market_sentiment.schemas import SOURCE_FEATURES
+
+    for route, features in SOURCE_FEATURES.items():
+        assert route in SOURCE_GUIDANCE, route
+        for feature in features:
+            assert feature in FEATURE_FIELDS
+            assert "DATA:" in extraction_prompt(route, feature, "AAPL", "s", "text")

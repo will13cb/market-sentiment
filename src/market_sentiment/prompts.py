@@ -38,6 +38,11 @@ SOURCE_GUIDANCE = {
     ),
 }
 
+# Summary-only news is read with the same guidance as news, so its event and relevance
+# prompts are unchanged (cached answers stay valid) and match the context-sensitivity
+# experiment, which measured exactly these prompts on headline and summary inputs.
+SOURCE_GUIDANCE["news_summary"] = SOURCE_GUIDANCE["news"]
+
 FEATURE_FIELDS = {
     "event": """\
 - "event_type": the main kind of news, one of "earnings" (reported results), "guidance"
