@@ -1,0 +1,17 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/scripts/check_docs.py\" --hook",
+            "timeout": 30,
+            "statusMessage": "Checking docs are up to date"
+          }
+        ]
+      }
+    ]
+  }
+}

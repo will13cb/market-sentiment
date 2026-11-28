@@ -28,5 +28,6 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: pip install -e '.[dev,postgres]'
       - run: ruff check .
+      - run: python scripts/check_docs.py
       - run: pytest -q
       - run: market-sentiment --input examples/documents.jsonl --symbols AAPL MSFT NVDA --as-of 2026-11-09T21:00:00Z

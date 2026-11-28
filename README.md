@@ -79,8 +79,8 @@ market-sentiment --scorer bedrock --input examples/documents.jsonl \
 ```
 
 Only the selected model's variable is required. `--model` overrides its exact
-ID/ARN and `--region` overrides SDK region configuration. No marketing name is
-assumed to be a valid model ID. Confirm the chosen model/profile supports the
+ID/ARN and `--region` overrides SDK region configuration (`AWS_REGION`, then
+`AWS_DEFAULT_REGION`). No marketing name is assumed to be a valid model ID. Confirm the chosen model/profile supports the
 Bedrock **Converse** API in your region, with `bedrock:InvokeModel` permission.
 
 All models use the same financial sentiment prompt and validated score contract.
@@ -92,6 +92,21 @@ pin the corresponding scorer in the EDMP training view.
 The general CLI default remains VADER for the no-key demo. Bedrock defaults to
 Kimi. Tests stub Bedrock responses; live compatibility and permissions still
 need AWS credentials, a region, and exact model identifiers.
+
+## CLI options
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--input` | required | UTF-8 document JSONL (see the input contract below) |
+| `--symbols` | required | Stock symbols to export, e.g. `AAPL MSFT NVDA` |
+| `--as-of` | required | Snapshot cutoff, ISO-8601 with timezone |
+| `--window-hours` | `24` | Lookback window `(as_of - window, as_of]` |
+| `--output` | `data/features.csv` | Feature CSV path |
+| `--evidence` | `data/evidence.jsonl` | Per-document evidence path; must differ from `--output` and `--input` |
+| `--scorer` | `vader` | `vader`, `openai` or `bedrock` |
+| `--model` | per scorer | OpenAI model, or exact Bedrock model ID/profile ARN |
+| `--bedrock-model` | `kimi` | Bedrock family: `kimi`, `claude` or `gpt-oss` |
+| `--region` | SDK config | AWS region for Bedrock |
 
 ## Input contract
 
@@ -143,8 +158,9 @@ its decision deadline. Use archived inputs and a pinned scorer for backtests.
 ## Connect to EDMP
 
 The adapter matches EDMP's `staging.assets(asset_id, symbol)` and
-`analytics.v_training_dataset`. It adds a separate sentiment table and opt-in view;
-EDMP's existing price baseline is unchanged. Apply these files to your EDMP database:
+`analytics.v_training_dataset`. It adds a separate `analytics.sentiment_features`
+table and the opt-in `analytics.v_training_dataset_sentiment` view; EDMP's existing
+price baseline is unchanged. Apply these files to your EDMP database:
 
 ```bash
 pip install -e '.[postgres]'
@@ -201,6 +217,7 @@ the original document text here rather than treating numeric surprises as prose.
 ```bash
 pip install -e '.[dev,postgres]'
 ruff check .
+python scripts/check_docs.py
 pytest -q
 # To include database tests, point at an EMPTY disposable database:
 TEST_DATABASE_URL=postgresql:///sentiment_test pytest -q
@@ -208,3 +225,9 @@ TEST_DATABASE_URL=postgresql:///sentiment_test pytest -q
 
 Database tests roll back their fixtures. GitHub Actions runs the suite with a
 PostgreSQL 16 service on Python 3.11 and 3.12. No test calls a paid model API.
+
+`scripts/check_docs.py` fails when the docs no longer match the code: undocumented
+CLI flags or choices, documented flags the CLI does not define, missing input or output
+fields, undocumented environment variables, and missing or stale SQL references. It
+cannot judge prose. In Claude Code, `.claude/settings.json` runs it as a hook after
+every edit to a `.py` or `.sql` file, outside `tests/`.
