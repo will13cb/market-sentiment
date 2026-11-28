@@ -19,11 +19,11 @@ from .models import Document
 from .prompts import (
     PROMPT_VERSION,
     extraction_prompt,
+    grouping_prompt,
     reading_prompt,
     relation_prompt,
-    same_story_prompt,
 )
-from .schemas import FEATURE_MODELS, Reading, RelationLabel, SameStory
+from .schemas import FEATURE_MODELS, Reading, RelationLabel, StoryGrouping
 from .store import Store
 
 DEFAULT_MODEL = "openai.gpt-oss-120b-1:0"
@@ -50,9 +50,9 @@ class AgentModel(Protocol):
 
     def extract(self, feature: str, document: Document, symbol: str) -> BaseModel: ...
 
-    def same_story(
-        self, symbol: str, first: Document, second: Document
-    ) -> SameStory: ...
+    def group(
+        self, symbol: str, documents: list[Document], together: list[tuple[str, str]]
+    ) -> StoryGrouping: ...
 
     def relate(
         self, symbol: str, earlier: Document, later: Document, later_first: bool
@@ -116,6 +116,19 @@ def parse_json_object(text: str) -> str:
     return text[start : end + 1]
 
 
+def check_grouping(
+    groups: list[list[str]], ids: list[str], together: list[tuple[str, str]]
+) -> None:
+    """Every id exactly once, no unknown ids, and known pairs in the same group."""
+    seen = [doc_id for group in groups for doc_id in group]
+    if sorted(seen) != sorted(ids) or any(not group for group in groups):
+        raise ValueError("grouping must list every document id exactly once")
+    where = {doc_id: i for i, group in enumerate(groups) for doc_id in group}
+    for a, b in together:
+        if where[a] != where[b]:
+            raise ValueError(f"known same-story pair split: {a}, {b}")
+
+
 class BedrockAgentModel:
     def __init__(
         self,
@@ -161,14 +174,18 @@ class BedrockAgentModel:
         )
 
         def check(result):
-            if not quote_in_text(result.quote, document.text):
+            if result.quote is not None and not quote_in_text(result.quote, document.text):
                 raise ValueError(f"quote not found in {document.document_id}")
 
         return self._json(f"extract:{feature}", prompt, FEATURE_MODELS[feature], check)
 
-    def same_story(self, symbol, first, second):
-        prompt = same_story_prompt(symbol, first.text, second.text)
-        return self._json("same_story", prompt, SameStory)
+    def group(self, symbol, documents, together):
+        prompt = grouping_prompt(symbol, [(d.document_id, d.text) for d in documents], together)
+
+        def check(result):
+            check_grouping(result.stories, [d.document_id for d in documents], together)
+
+        return self._json("group", prompt, StoryGrouping, check)
 
     def relate(self, symbol, earlier, later, later_first):
         prompt = relation_prompt(symbol, earlier.text, later.text, later_first)
@@ -307,6 +324,10 @@ class StubAgentModel:
             return FEATURE_MODELS["fact"](
                 claim_status=status, hedging="some" if hedged else "none", quote=quote
             )
+        if feature == "integrity":
+            if "ignore" in text and "instructions" in text:
+                return FEATURE_MODELS["integrity"](manipulation="instructions_to_ai", quote=quote)
+            return FEATURE_MODELS["integrity"](manipulation="none", quote=None)
         if feature == "crowd":
             emotion = (
                 "hype" if "🚀" in document.text
@@ -331,9 +352,21 @@ class StubAgentModel:
             stance = "neutral"
         return FEATURE_MODELS["relevance"](relevance=relevance, stance=stance, quote=quote)
 
-    def same_story(self, symbol, first, second):
-        kinds = {self.extract("event", d, symbol).event_type for d in (first, second)}
-        return SameStory(same_story=len(kinds) == 1 and "other" not in kinds)
+    def group(self, symbol, documents, together):
+        """Groups by stub event type, then merges known pairs."""
+        key = {d.document_id: self.extract("event", d, symbol).event_type for d in documents}
+        groups: dict[str, list[str]] = {}
+        for d in documents:
+            label = key[d.document_id] if key[d.document_id] != "other" else d.document_id
+            groups.setdefault(label, []).append(d.document_id)
+        merged = list(groups.values())
+        for a, b in together:
+            ga = next(g for g in merged if a in g)
+            gb = next(g for g in merged if b in g)
+            if ga is not gb:
+                ga.extend(gb)
+                merged.remove(gb)
+        return StoryGrouping(stories=[sorted(g) for g in merged])
 
     def relate(self, symbol, earlier, later, later_first):
         if _normalise(earlier.text) == _normalise(later.text):

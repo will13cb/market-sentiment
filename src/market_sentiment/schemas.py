@@ -7,7 +7,7 @@ rejected, so no model-written rationale can be stored or passed to a later step.
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from .models import EventType
 
@@ -51,19 +51,34 @@ class RelevanceFeatures(_Strict):
     quote: Quote
 
 
+class IntegrityFeatures(_Strict):
+    """Is the text trying to manipulate a reader or an AI, rather than inform?"""
+
+    manipulation: Literal["none", "instructions_to_ai", "promotion_spam"]
+    # Required unless manipulation is "none".
+    quote: Quote | None = None
+
+    @model_validator(mode="after")
+    def quote_when_flagged(self):
+        if self.manipulation != "none" and not self.quote:
+            raise ValueError("a manipulation label needs the manipulative quote")
+        return self
+
+
 FEATURE_MODELS: dict[str, type[_Strict]] = {
     "event": EventFeatures,
     "fact": FactFeatures,
     "crowd": CrowdFeatures,
     "relevance": RelevanceFeatures,
+    "integrity": IntegrityFeatures,
 }
 
 # Source type -> feature specialists inside that source's subgraph. Filings have no
 # crowd emotion to measure; news gets it as "tone of coverage".
 SOURCE_FEATURES: dict[str, tuple[str, ...]] = {
-    "news": ("event", "fact", "crowd", "relevance"),
+    "news": ("event", "fact", "crowd", "relevance", "integrity"),
     "filing": ("event", "fact", "relevance"),
-    "social": ("event", "fact", "crowd", "relevance"),
+    "social": ("event", "fact", "crowd", "relevance", "integrity"),
 }
 
 
@@ -71,8 +86,10 @@ class RelationLabel(_Strict):
     relation: Literal["confirms", "contradicts", "adds_new", "repeats", "unrelated"]
 
 
-class SameStory(_Strict):
-    same_story: bool
+class StoryGrouping(_Strict):
+    """The grouping agent's answer: every document ID exactly once, in story groups."""
+
+    stories: list[list[str]] = Field(min_length=1)
 
 
 class Reading(_Strict):
@@ -102,19 +119,32 @@ class Measurement(_Strict):
     event: EventFeatures
     fact: FactFeatures
     crowd: CrowdFeatures | None
+    integrity: IntegrityFeatures | None
     relevance: RelevanceFeatures
     tone: float = Field(ge=-1, le=1)
 
 
-class LinkDecision(_Strict):
-    """Whether two documents about one symbol belong to the same story, and how we know."""
+class HardLink(_Strict):
+    """Two documents known to be one story without judgement."""
 
-    symbol: str
     document_a: str
     document_b: str
-    method: Literal["shared_event_id", "identical_text", "llm_both_orders"]
-    # None when the two orders disagreed: treated as not linked.
-    same_story: bool | None
+    method: Literal["shared_event_id", "identical_text"]
+
+
+class GroupingDecision(_Strict):
+    """How one symbol's documents were grouped into stories, for audit."""
+
+    symbol: str
+    document_ids: list[str]
+    hard_links: list[HardLink]
+    method: Literal["single_document", "llm_both_orders"]
+    forward: list[list[str]] | None
+    backward: list[list[str]] | None
+    # True if both orders gave the same grouping. If not, documents stay together only
+    # where both orders put them together.
+    stable: bool | None
+    final: list[list[str]]
 
 
 class Relation(_Strict):
@@ -152,7 +182,7 @@ class Coverage(_Strict):
 
 
 class AgentSnapshot(_Strict):
-    schema_version: Literal["agents-1"] = "agents-1"
+    schema_version: Literal["agents-2"] = "agents-2"
     symbol: str
     as_of: datetime
     window_hours: int
@@ -160,6 +190,7 @@ class AgentSnapshot(_Strict):
     document_count: int
     mention_only_count: int
     flagged_count: int
+    promotion_flagged_count: int
     story_count: int
     tone_mean: float | None
     tone_std: float | None

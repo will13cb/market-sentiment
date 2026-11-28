@@ -65,7 +65,7 @@ A model can only learn weights for categories the features expose. The agent
 snapshots already do this: `event_type_counts` and `event_type_tone` give the count and
 mean tone per event bucket (`earnings`, `guidance`, `m_and_a`, `legal_regulatory`,
 `analyst`, `product`, `macro`, `other`), alongside the claim-status, crowd, fact-vs-perception
-and coverage features ([design.md, section 7](design.md#7-snapshot-output-agents-1)).
+and coverage features ([design.md, section 7](design.md#7-snapshot-output-agents-2)).
 New buckets mean a new `schema_version` for the snapshot.
 
 - **Event data is sparse.** A large stock may have only a few guidance cuts a year.

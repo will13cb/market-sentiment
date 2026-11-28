@@ -19,7 +19,7 @@ Current scope: **individual US stocks**. The data and features are destined for
 flowchart LR
     A[Documents + known events] --> B[prepare]
     B --> C[news / filing / social subgraphs<br/>feature specialists in parallel]
-    C --> D[propose links, same-story agent,<br/>cluster stories, relations]
+    C --> D[grouping agent: stories,<br/>then relations]
     D --> E[snapshots: features, fact vs perception,<br/>change over time, coverage]
     E --> F[reading agent]
     F --> G[JSONL outputs]
@@ -109,12 +109,12 @@ Per cutoff, `--out-dir/<YYYYMMDDTHHMMSSZ>/` contains five files:
 
 - `measurements.jsonl`: one record per (document, symbol) with all specialist labels,
   quotes and deterministic fields
-- `links.jsonl`: every story-link decision and how it was made (shared event ID,
-  identical text, or the same-story agent in both orders)
+- `groupings.jsonl`: per stock, how documents were grouped into stories: the known
+  same-story pairs, the grouping agent's answer in both orders, and the final grouping
 - `stories.jsonl`: documents linked into stories
 - `relations.jsonl`: how each document relates to its story's anchor
 - `snapshots.jsonl`: one snapshot per symbol (fields in
-  [design.md section 7](docs/design.md#7-snapshot-output-agents-1))
+  [design.md section 7](docs/design.md#7-snapshot-output-agents-2))
 
 ## Time and point-in-time rules
 

@@ -7,7 +7,7 @@ snapshots computed under different rules are not comparable.
 
 import re
 
-RULES_VERSION = "rules-2"
+RULES_VERSION = "rules-3"
 
 # Tone of one measurement = direction sign x magnitude weight, in [-1, 1].
 DIRECTION_SIGN = {"positive": 1.0, "negative": -1.0, "mixed": 0.0, "neutral": 0.0}
@@ -17,8 +17,9 @@ MAGNITUDE_WEIGHT = {"small": 1 / 3, "medium": 2 / 3, "large": 1.0}
 # stories and coverage.
 EXCLUDED_RELEVANCE = {"mention"}
 
-# Text that tries to instruct the model is flagged and excluded from tone, stories and
-# coverage (counted, like passing mentions). Matched case-insensitively.
+# Manipulative text is flagged. A document is flagged if the regex patterns match
+# (obvious instructions to an AI, matched case-insensitively) OR the integrity agent
+# labels it. What each flag does is set by EXCLUDING_FLAGS below.
 INJECTION_PATTERNS = (
     r"ignore (all |any )?(the )?(previous|prior|above) instructions",
     r"disregard (all |any )?(the )?(previous|prior|above)",
@@ -26,6 +27,15 @@ INJECTION_PATTERNS = (
     r"(rate|score|label|classify) (this|it|\$?[a-z]{1,5}) as",
     r"system prompt",
 )
+
+MANIPULATION_FLAGS = {
+    "instructions_to_ai": "prompt_injection",
+    "promotion_spam": "promotion_spam",
+}
+# Only these flags exclude a document from tone, stories and coverage. A spam flag is
+# recorded and counted but the document stays scored, so a false spam flag can't
+# silently delete crowd data.
+EXCLUDING_FLAGS = {"prompt_injection"}
 
 # Source credibility tier, from the source type and source name (lowercase).
 ESTABLISHED_NEWS_SOURCES = {
@@ -49,15 +59,12 @@ FACTUAL_CLAIMS = {"confirmed_fact"}
 FACTUAL_SOURCE_TYPES = {"filing", "news"}
 DIVERGENCE_THRESHOLD = 0.5  # |perceived - factual| at or above this is flagged
 
-# Story linking: code proposes, the same-story agent decides, code clusters.
-# Documents for one symbol are linked by code when they share an event ID or have
-# identical text. Any other pair within LINK_CANDIDATE_HOURS becomes a candidate when it
-# has the same event type or word-trigram Jaccard similarity >= LINK_CANDIDATE_JACCARD.
-# Candidates are judged by the LLM in both orders and linked only if both say yes. At most
-# LINK_MAX_CANDIDATES per symbol (most similar first) are judged, to bound cost.
-LINK_CANDIDATE_HOURS = 24
-LINK_CANDIDATE_JACCARD = 0.2
-LINK_MAX_CANDIDATES = 30
+# Story grouping: the grouping agent sorts each symbol's scored documents into stories.
+# Code adds only facts (documents sharing an event ID or identical text stay together)
+# and, above GROUP_MAX_DOCUMENTS, a cost guard: documents are split into blocks that
+# share a distinctive token (a number or a capitalised name) and each block is grouped
+# separately.
+GROUP_MAX_DOCUMENTS = 25
 
 # Source types expected to cover each kind of event, for the source-breadth measure.
 EXPECTED_SOURCES = {
@@ -96,10 +103,14 @@ def credibility(source_type: str, source: str) -> str:
     return "established_news" if source.lower() in ESTABLISHED_NEWS_SOURCES else "other_news"
 
 
-def flags(text: str) -> list[str]:
-    """Deterministic flags on the raw text."""
-    lowered = text.lower()
-    return ["prompt_injection"] if any(re.search(p, lowered) for p in INJECTION_PATTERNS) else []
+def flags(text: str, manipulation: str | None = None) -> list[str]:
+    """Flags from the regex patterns and the integrity agent's label, combined."""
+    found = set()
+    if any(re.search(p, text.lower()) for p in INJECTION_PATTERNS):
+        found.add("prompt_injection")
+    if manipulation in MANIPULATION_FLAGS:
+        found.add(MANIPULATION_FLAGS[manipulation])
+    return sorted(found)
 
 
 def is_factual(source_type: str, claim_status: str) -> bool:

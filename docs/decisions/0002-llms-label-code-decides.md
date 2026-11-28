@@ -1,6 +1,6 @@
 # 0002. LLMs label, code decides
 
-- **Status:** accepted, amended by [0011](0011-llm-judged-story-linking.md) (story linking)
+- **Status:** accepted, amended by [0011](0011-llm-judged-story-linking.md) and [0012](0012-grouping-agent-and-integrity-specialist.md) (stories and integrity are LLM decisions)
 - **Date:** 2026-11-28
 
 ## Context

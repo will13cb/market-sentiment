@@ -1,4 +1,4 @@
-"""Deterministic analytics: link proposals and clustering, snapshot features, coverage.
+"""Deterministic analytics: grouping support, snapshot features, coverage.
 
 No LLM calls and no I/O. Inputs are validated measurements; every threshold comes from
 `rules.py`.
@@ -13,7 +13,15 @@ from statistics import mean, pstdev
 
 from . import rules
 from .models import KnownEvent
-from .schemas import AgentSnapshot, Coverage, LinkDecision, Measurement, Relation, Story
+from .schemas import (
+    AgentSnapshot,
+    Coverage,
+    GroupingDecision,
+    HardLink,
+    Measurement,
+    Relation,
+    Story,
+)
 
 PROFESSIONAL_SOURCES = {"news", "filing"}
 
@@ -22,29 +30,22 @@ def _r(value: float | None) -> float | None:
     return None if value is None else round(value, 6)
 
 
-def _trigrams(text: str) -> set[tuple[str, ...]]:
-    words = re.findall(r"[a-z0-9%$.]+", text.lower())
-    return {tuple(words[i : i + 3]) for i in range(max(len(words) - 2, 1))}
-
-
-def jaccard(a: str, b: str) -> float:
-    left, right = _trigrams(a), _trigrams(b)
-    return len(left & right) / len(left | right) if left | right else 0.0
-
-
 def scored(measurements: list[Measurement]) -> list[Measurement]:
     """Measurements that count toward tone, stories and coverage.
 
-    Excludes passing mentions and flagged documents (for example prompt injection).
+    Excludes passing mentions and documents with an excluding flag (prompt injection).
     """
     return [
         m for m in measurements
-        if m.relevance.relevance not in rules.EXCLUDED_RELEVANCE and not m.flags
+        if m.relevance.relevance not in rules.EXCLUDED_RELEVANCE
+        and not set(m.flags) & rules.EXCLUDING_FLAGS
     ]
 
 
-# --- Story linking -----------------------------------------------------------------
-# Code proposes, the same-story agent decides, code clusters.
+# --- Story grouping ----------------------------------------------------------------
+# The grouping agent decides which documents form a story. Code supplies the facts it
+# must respect (hard links), a cost guard for very large windows, and the merge of the
+# two orderings' answers.
 
 
 def _by_symbol(measurements: list[Measurement]) -> dict[str, list[Measurement]]:
@@ -54,8 +55,8 @@ def _by_symbol(measurements: list[Measurement]) -> dict[str, list[Measurement]]:
     return {k: sorted(v, key=lambda m: m.document_id) for k, v in sorted(groups.items())}
 
 
-def _components(ids: list[str], pairs: list[tuple[str, str]]) -> dict[str, str]:
-    """Union-find: map each id to its component root."""
+def _components(ids: list[str], pairs: list[tuple[str, str]]) -> list[list[str]]:
+    """Union-find over pairs; returns the components as sorted id lists."""
     parent = {i: i for i in ids}
 
     def find(i: str) -> str:
@@ -66,12 +67,15 @@ def _components(ids: list[str], pairs: list[tuple[str, str]]) -> dict[str, str]:
 
     for a, b in pairs:
         parent[find(b)] = find(a)
-    return {i: find(i) for i in ids}
+    groups: dict[str, list[str]] = {}
+    for i in ids:
+        groups.setdefault(find(i), []).append(i)
+    return sorted(sorted(g) for g in groups.values())
 
 
-def hard_links(measurements: list[Measurement]) -> list[LinkDecision]:
-    """Links that need no judgement: a shared event ID or identical text."""
-    links = []
+def hard_links(measurements: list[Measurement]) -> dict[str, list[HardLink]]:
+    """Per symbol: pairs that are one story without judgement (shared event ID, same text)."""
+    links: dict[str, list[HardLink]] = {}
     for symbol, items in _by_symbol(measurements).items():
         for i, a in enumerate(items):
             for b in items[i + 1 :]:
@@ -81,67 +85,85 @@ def hard_links(measurements: list[Measurement]) -> list[LinkDecision]:
                     else None
                 )
                 if method:
-                    links.append(LinkDecision(symbol=symbol, document_a=a.document_id,
-                                              document_b=b.document_id, method=method,
-                                              same_story=True))
+                    links.setdefault(symbol, []).append(
+                        HardLink(document_a=a.document_id, document_b=b.document_id,
+                                 method=method)
+                    )
     return links
 
 
-def candidate_pairs(
-    measurements: list[Measurement], texts: dict[str, str], hard: list[LinkDecision]
-) -> list[tuple[str, str, str]]:
-    """Pairs worth asking the same-story agent about: (symbol, document_a, document_b).
+_DISTINCTIVE = re.compile(r"\$?\d[\d.,]*%?|\b[A-Z][a-zA-Z]{2,}\b")
 
-    Skips pairs already joined by hard links. Keeps pairs close in time with the same
-    event type or similar wording, most similar first, at most LINK_MAX_CANDIDATES per
-    symbol.
+
+def grouping_blocks(
+    measurements: list[Measurement], texts: dict[str, str]
+) -> list[tuple[str, list[str], list[tuple[str, str]]]]:
+    """Units of work for the grouping agent: (symbol, document ids, known pairs).
+
+    Normally one block per symbol. Above GROUP_MAX_DOCUMENTS (cost guard only), documents
+    are split into blocks of documents sharing a distinctive token or a hard link, packed
+    up to the limit; documents in different blocks can't be grouped together.
     """
-    out = []
+    hard = hard_links(measurements)
+    blocks = []
     for symbol, items in _by_symbol(measurements).items():
-        roots = _components(
-            [m.document_id for m in items],
-            [(link.document_a, link.document_b) for link in hard if link.symbol == symbol],
-        )
-        scored_pairs = []
-        for i, a in enumerate(items):
-            for b in items[i + 1 :]:
-                if roots[a.document_id] == roots[b.document_id]:
-                    continue
-                if abs(a.available_at - b.available_at) > timedelta(
-                    hours=rules.LINK_CANDIDATE_HOURS
-                ):
-                    continue
-                similarity = jaccard(texts[a.document_id], texts[b.document_id])
-                if (a.event.event_type == b.event.event_type
-                        or similarity >= rules.LINK_CANDIDATE_JACCARD):
-                    scored_pairs.append((-similarity, a.document_id, b.document_id))
-        for _, a_id, b_id in sorted(scored_pairs)[: rules.LINK_MAX_CANDIDATES]:
-            out.append((symbol, a_id, b_id))
-    return out
+        ids = [m.document_id for m in items]
+        pairs = [(h.document_a, h.document_b) for h in hard.get(symbol, [])]
+        if len(ids) <= rules.GROUP_MAX_DOCUMENTS:
+            blocks.append((symbol, ids, pairs))
+            continue
+        tokens = {i: set(_DISTINCTIVE.findall(texts[i])) for i in ids}
+        linked = pairs + [
+            (a, b) for n, a in enumerate(ids) for b in ids[n + 1 :] if tokens[a] & tokens[b]
+        ]
+        packed: list[list[str]] = [[]]
+        for component in _components(ids, linked):
+            for start in range(0, len(component), rules.GROUP_MAX_DOCUMENTS):
+                chunk = component[start : start + rules.GROUP_MAX_DOCUMENTS]
+                if len(packed[-1]) + len(chunk) > rules.GROUP_MAX_DOCUMENTS:
+                    packed.append([])
+                packed[-1].extend(chunk)
+        for block in packed:
+            inside = set(block)
+            blocks.append(
+                (symbol, block, [(a, b) for a, b in pairs if a in inside and b in inside])
+            )
+    return blocks
 
 
-def link_stories(measurements: list[Measurement], links: list[LinkDecision]) -> list[Story]:
-    """Cluster scored documents into stories using only confirmed links."""
+def intersect_groupings(first: list[list[str]], second: list[list[str]]) -> list[list[str]]:
+    """Documents stay together only where both groupings put them together."""
+    where = {doc_id: i for i, group in enumerate(second) for doc_id in group}
+    out: dict[tuple[int, int], list[str]] = {}
+    for i, group in enumerate(first):
+        for doc_id in group:
+            out.setdefault((i, where[doc_id]), []).append(doc_id)
+    return sorted(sorted(g) for g in out.values())
+
+
+def normalise_grouping(groups: list[list[str]]) -> list[list[str]]:
+    return sorted(sorted(g) for g in groups)
+
+
+def stories_from_groups(
+    measurements: list[Measurement], groupings: list[GroupingDecision]
+) -> list[Story]:
+    by_key = {(m.symbol, m.document_id): m for m in scored(measurements)}
     stories: list[Story] = []
-    for symbol, items in _by_symbol(measurements).items():
-        roots = _components(
-            [m.document_id for m in items],
-            [(link.document_a, link.document_b) for link in links
-             if link.symbol == symbol and link.same_story],
-        )
-        groups: dict[str, list[Measurement]] = {}
-        for m in items:
-            groups.setdefault(roots[m.document_id], []).append(m)
-        for members in groups.values():
-            members.sort(key=lambda m: (m.available_at, m.document_id))
-            ids = sorted(m.document_id for m in members)
+    for decision in groupings:
+        for group in decision.final:
+            members = sorted(
+                (by_key[(decision.symbol, d)] for d in group),
+                key=lambda m: (m.available_at, m.document_id),
+            )
+            ids = sorted(group)
             types = Counter(m.event.event_type for m in members)
             top = max(types.values())
             stories.append(
                 Story(
-                    story_id=f"story:{symbol}:"
+                    story_id=f"story:{decision.symbol}:"
                     + hashlib.sha1(",".join(ids).encode()).hexdigest()[:10],
-                    symbol=symbol,
+                    symbol=decision.symbol,
                     document_ids=ids,
                     anchor_id=members[0].document_id,
                     first_available_at=members[0].available_at,
@@ -288,9 +310,13 @@ def snapshot(
         window_hours=window_hours,
         model=model,
         document_count=len(mine),
-        mention_only_count=len([m for m in all_mine if not m.flags
-                                and m.relevance.relevance in rules.EXCLUDED_RELEVANCE]),
-        flagged_count=len([m for m in all_mine if m.flags]),
+        mention_only_count=len([
+            m for m in all_mine
+            if not set(m.flags) & rules.EXCLUDING_FLAGS
+            and m.relevance.relevance in rules.EXCLUDED_RELEVANCE
+        ]),
+        flagged_count=len([m for m in all_mine if set(m.flags) & rules.EXCLUDING_FLAGS]),
+        promotion_flagged_count=len([m for m in mine if "promotion_spam" in m.flags]),
         story_count=len([s for s in stories if s.symbol == symbol]),
         tone_mean=_r(tone_mean),
         tone_std=_r(pstdev(tones)) if tones else None,

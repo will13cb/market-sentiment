@@ -104,9 +104,9 @@ def main(argv: list[str] | None = None) -> None:
         measurements = sorted(result["measurements"], key=lambda m: (m.symbol, m.document_id))
         relations = sorted(result.get("relations", []), key=lambda r: (r.story_id, r.other_id))
         _write_jsonl(out / "measurements.jsonl", measurements)
-        links = sorted(result.get("links", []),
-                       key=lambda x: (x.symbol, x.document_a, x.document_b))
-        _write_jsonl(out / "links.jsonl", links)
+        groupings = sorted(result.get("groupings", []),
+                           key=lambda g: (g.symbol, g.document_ids))
+        _write_jsonl(out / "groupings.jsonl", groupings)
         _write_jsonl(out / "stories.jsonl", result["stories"])
         _write_jsonl(out / "relations.jsonl", relations)
         _write_jsonl(out / "snapshots.jsonl", result["results"])

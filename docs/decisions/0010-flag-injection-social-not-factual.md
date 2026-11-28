@@ -1,6 +1,6 @@
 # 0010. Flag prompt injection; social posts are never factual
 
-- **Status:** accepted
+- **Status:** accepted, amended by [0012](0012-grouping-agent-and-integrity-specialist.md) (LLM integrity check added)
 - **Date:** 2026-11-28
 
 ## Context

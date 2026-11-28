@@ -1,6 +1,6 @@
 # 0011. Story linking: code proposes, the LLM decides, code clusters
 
-- **Status:** accepted (amends 0002)
+- **Status:** superseded by [0012](0012-grouping-agent-and-integrity-specialist.md) (originally amended 0002)
 - **Date:** 2026-11-28
 
 ## Context

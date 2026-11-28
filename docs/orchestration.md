@@ -3,8 +3,8 @@
 The pipeline is one LangGraph `StateGraph` built in
 [`src/market_sentiment/graph.py`](../src/market_sentiment/graph.py), with one compiled
 **subgraph per source type**. Fan-out uses LangGraph's `Send`: one subgraph run per
-(document, symbol) pair, one `judge_link` run per candidate pair, one `relate` run per
-related document pair, and one `read` run per symbol. Parallel branches merge through list reducers and are sorted afterwards, so the
+(document, symbol) pair, one `group_stories` run per stock (or per block above 25
+documents), one `relate` run per related document pair, and one `read` run per stock. Parallel branches merge through list reducers and are sorted afterwards, so the
 output order is deterministic. Why it is built this way: [design.md](design.md).
 
 ## Compiled graph
@@ -22,25 +22,25 @@ graph TD;
     prepare -.-> news_start
     prepare -.-> filing_start
     prepare -.-> social_start
-    prepare -.-> propose_links
+    prepare -.-> plan_grouping
     subgraph news
-        news_start([start]) --> news_event[event] & news_fact[fact] & news_crowd[crowd] & news_relevance[relevance]
-        news_event & news_fact & news_crowd & news_relevance --> news_validate[validate]
+        news_start([start]) --> news_event[event] & news_fact[fact] & news_crowd[crowd] & news_relevance[relevance] & news_integrity[integrity]
+        news_event & news_fact & news_crowd & news_relevance & news_integrity --> news_validate[validate]
     end
     subgraph filing
         filing_start([start]) --> filing_event[event] & filing_fact[fact] & filing_relevance[relevance]
         filing_event & filing_fact & filing_relevance --> filing_validate[validate]
     end
     subgraph social
-        social_start([start]) --> social_event[event] & social_fact[fact] & social_crowd[crowd] & social_relevance[relevance]
-        social_event & social_fact & social_crowd & social_relevance --> social_validate[validate]
+        social_start([start]) --> social_event[event] & social_fact[fact] & social_crowd[crowd] & social_relevance[relevance] & social_integrity[integrity]
+        social_event & social_fact & social_crowd & social_relevance & social_integrity --> social_validate[validate]
     end
-    news_validate --> propose_links
-    filing_validate --> propose_links
-    social_validate --> propose_links
-    propose_links -.-> judge_link
-    propose_links -.-> build_stories
-    judge_link --> build_stories
+    news_validate --> plan_grouping
+    filing_validate --> plan_grouping
+    social_validate --> plan_grouping
+    plan_grouping -.-> group_stories
+    plan_grouping -.-> build_stories
+    group_stories --> build_stories
     build_stories -.-> relate
     build_stories -.-> build_snapshots
     relate --> build_snapshots
@@ -56,18 +56,18 @@ graph TD;
 | --- | --- | --- | --- | --- |
 | `prepare` | code | `documents`, `events`, `as_of`, `window_hours`, `symbols` | `eligible`, `known_events`, normalised `symbols` | `as_of` has no timezone, the window isn't positive, there are no symbols, a document is invalid, or one ID has conflicting content |
 | `news`, `filing`, `social` | subgraph | one `document` and one `symbol` | `measurements` (one record) | a specialist gives no valid answer after 3 attempts, or a quote fails the check |
-| `event`, `fact`, `crowd`, `relevance` | LLM, inside the subgraphs | the document and symbol | that feature's labels and a quote | (retries inside the model layer) |
+| `event`, `fact`, `crowd`, `relevance`, `integrity` | LLM, inside the subgraphs | the document and symbol | that feature's labels and a quote | (retries inside the model layer) |
 | `validate` | code, inside the subgraphs | all specialist outputs | a `Measurement` with `tone`, `credibility`, `flags` | a missing output or a failed quote check |
-| `propose_links` | code | `measurements`, document texts | `links` that need no judgement (shared event ID, identical text) and `candidates` for the agent | |
-| `judge_link` | LLM, both orders | one candidate pair | one `LinkDecision`: linked only if both orders say same story; `same_story: null` if they disagree | no valid answer after 3 attempts |
-| `build_stories` | code | `measurements`, all `links` | `stories` (clusters of confirmed links), plus `repeats` relations for identical copies | |
+| `plan_grouping` | code | `measurements`, document texts | one block per stock with its known same-story pairs (shared event ID, identical text); single documents recorded directly | |
+| `group_stories` | LLM, both orders | one block's documents and known pairs | one `GroupingDecision`: both answers and the final grouping (where they disagree, documents stay together only if both agreed) | no valid grouping after 3 attempts (every document exactly once, known pairs together) |
+| `build_stories` | code | `measurements`, all `groupings` | `stories` from the final groupings, plus `repeats` relations for identical copies | |
 | `relate` | LLM, both orders | one story, its anchor and one later document | one `Relation`, `uncertain` if the two orders disagree | no valid answer after 3 attempts |
 | `build_snapshots` | code | measurements, stories, known events, `history` | one `AgentSnapshot` per symbol, without a reading | |
 | `read` | LLM, both orders | one snapshot's numbers and story labels (no text) | a reading, or none if the orders disagree | no valid answer after 3 attempts |
 | `finalize` | code | snapshots and readings | `results`, sorted by symbol | |
 
-If a step has nothing to fan out to (no eligible documents, no candidate pairs, no
-multi-document stories, no symbol with stories), the graph skips straight to the next code
+If a step has nothing to fan out to (no eligible documents, no stock with more than one
+document, no multi-document stories, no stock with stories), the graph skips straight to the next code
 node.
 
 ## Why a fixed graph with stateless agents

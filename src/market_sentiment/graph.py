@@ -3,10 +3,10 @@
 prepare (code)
   -> one subgraph per source type: news | filing | social
        each runs its feature specialists (LLM) in parallel, then validate (code)
-  -> propose_links (code): shared event IDs and identical text link directly; other
-     close, similar pairs become candidates
-  -> judge_link (LLM, both orders) per candidate pair: same story or not
-  -> build_stories (code): cluster confirmed links into stories
+  -> plan_grouping (code): one block per symbol, with known same-story pairs (shared
+     event IDs, identical text); split only above a size limit, as a cost guard
+  -> group_stories (LLM, both orders) per block: which documents form each story
+  -> build_stories (code): stories from the agreed grouping
   -> relate (LLM, both orders) for documents in the same story
   -> build_snapshots (code): features, fact-vs-perception gap, change over time, coverage
   -> read (LLM, both orders) per symbol
@@ -30,7 +30,7 @@ from .prompts import PROMPT_VERSION
 from .schemas import (
     SOURCE_FEATURES,
     AgentSnapshot,
-    LinkDecision,
+    GroupingDecision,
     Measurement,
     Reading,
     Relation,
@@ -48,8 +48,9 @@ class GraphState(TypedDict, total=False):
     eligible: list[Document]
     known_events: list[KnownEvent]
     measurements: Annotated[list[Measurement], operator.add]
-    links: Annotated[list[LinkDecision], operator.add]
-    candidates: list[tuple[str, str, str]]
+    blocks: list[tuple[str, list[str], list[tuple[str, str]]]]
+    groupings: Annotated[list[GroupingDecision], operator.add]
+    hard: dict
     stories: list[Story]
     relations: Annotated[list[Relation], operator.add]
     snapshots: list[AgentSnapshot]
@@ -64,6 +65,7 @@ class SourceState(TypedDict, total=False):
     fact: object
     crowd: object
     relevance: object
+    integrity: object
     measurements: Annotated[list[Measurement], operator.add]
 
 
@@ -87,7 +89,7 @@ def build_source_subgraph(source_type: str, model: AgentModel):
         for feature, output in outputs.items():
             if output is None:
                 raise ValueError(f"{feature} missing for {document.document_id}")
-            if not quote_in_text(output.quote, document.text):
+            if output.quote is not None and not quote_in_text(output.quote, document.text):
                 raise ValueError(f"{feature} quote not found in {document.document_id}")
         event = outputs["event"]
         return {
@@ -102,12 +104,16 @@ def build_source_subgraph(source_type: str, model: AgentModel):
                     text_sha256=_sha256(document.text),
                     event_ids=document.event_ids,
                     engagement=document.engagement,
-                    flags=rules.flags(document.text),
+                    flags=rules.flags(
+                        document.text,
+                        outputs["integrity"].manipulation if outputs.get("integrity") else None,
+                    ),
                     model=model.name,
                     prompt_version=PROMPT_VERSION,
                     event=event,
                     fact=outputs["fact"],
                     crowd=outputs.get("crowd"),
+                    integrity=outputs.get("integrity"),
                     relevance=outputs["relevance"],
                     tone=rules.tone(event.direction, event.magnitude),
                 )
@@ -160,37 +166,58 @@ def build_graph(model: AgentModel):
             for document in state["eligible"]
             for symbol in sorted(set(document.symbols) & set(state["symbols"]))
         ]
-        return sends or ["propose_links"]
+        return sends or ["plan_grouping"]
 
-    def propose_links(state: GraphState):
+    def plan_grouping(state: GraphState):
         measurements = sorted(
             state.get("measurements", []), key=lambda m: (m.symbol, m.document_id)
         )
         texts = {d.document_id: d.text for d in state["eligible"]}
+        blocks = analytics.grouping_blocks(measurements, texts)
         hard = analytics.hard_links(measurements)
-        return {
-            "links": hard,
-            "candidates": analytics.candidate_pairs(measurements, texts, hard),
-        }
+        # A single document needs no agent: record it directly.
+        singles = [
+            GroupingDecision(symbol=symbol, document_ids=ids, hard_links=[],
+                             method="single_document", forward=None, backward=None,
+                             stable=None, final=[ids])
+            for symbol, ids, _ in blocks if len(ids) == 1
+        ]
+        multi = [b for b in blocks if len(b[1]) > 1]
+        return {"blocks": multi, "groupings": singles, "hard": hard}
 
-    def dispatch_links(state: GraphState):
+    def dispatch_grouping(state: GraphState):
         docs = {d.document_id: d for d in state["eligible"]}
         sends = [
-            Send("judge_link", {"symbol": symbol, "a": docs[a], "b": docs[b]})
-            for symbol, a, b in state.get("candidates", [])
+            Send("group_stories", {
+                "symbol": symbol,
+                "documents": [docs[i] for i in ids],
+                "together": pairs,
+                "hard": [h for h in state["hard"].get(symbol, [])
+                         if h.document_a in ids and h.document_b in ids],
+            })
+            for symbol, ids, pairs in state.get("blocks", [])
         ]
         return sends or ["build_stories"]
 
-    def judge_link(payload: dict):
-        symbol, a, b = payload["symbol"], payload["a"], payload["b"]
-        forward = model.same_story(symbol, a, b).same_story
-        backward = model.same_story(symbol, b, a).same_story
+    def group_stories(payload: dict):
+        symbol, documents, together = payload["symbol"], payload["documents"], payload["together"]
+        ordered = sorted(documents, key=lambda d: d.document_id)
+        forward = analytics.normalise_grouping(model.group(symbol, ordered, together).stories)
+        backward = analytics.normalise_grouping(
+            model.group(symbol, list(reversed(ordered)), together).stories
+        )
+        stable = forward == backward
         return {
-            "links": [
-                LinkDecision(
-                    symbol=symbol, document_a=a.document_id, document_b=b.document_id,
+            "groupings": [
+                GroupingDecision(
+                    symbol=symbol,
+                    document_ids=[d.document_id for d in ordered],
+                    hard_links=payload["hard"],
                     method="llm_both_orders",
-                    same_story=forward if forward == backward else None,
+                    forward=forward,
+                    backward=backward,
+                    stable=stable,
+                    final=forward if stable else analytics.intersect_groupings(forward, backward),
                 )
             ]
         }
@@ -199,7 +226,8 @@ def build_graph(model: AgentModel):
         measurements = sorted(
             state.get("measurements", []), key=lambda m: (m.symbol, m.document_id)
         )
-        stories = analytics.link_stories(measurements, state.get("links", []))
+        groupings = sorted(state.get("groupings", []), key=lambda g: (g.symbol, g.document_ids))
+        stories = analytics.stories_from_groups(measurements, groupings)
         by_id = {(m.symbol, m.document_id): m for m in measurements}
         identical = []
         for story in stories:
@@ -301,18 +329,20 @@ def build_graph(model: AgentModel):
     graph.add_node("prepare", prepare)
     for source_type in SOURCE_FEATURES:
         graph.add_node(source_type, build_source_subgraph(source_type, model))
-        graph.add_edge(source_type, "propose_links")
-    graph.add_node("propose_links", propose_links)
-    graph.add_node("judge_link", judge_link)
+        graph.add_edge(source_type, "plan_grouping")
+    graph.add_node("plan_grouping", plan_grouping)
+    graph.add_node("group_stories", group_stories)
     graph.add_node("build_stories", build_stories)
     graph.add_node("relate", relate)
     graph.add_node("build_snapshots", build_snapshots)
     graph.add_node("read", read)
     graph.add_node("finalize", finalize)
     graph.add_edge(START, "prepare")
-    graph.add_conditional_edges("prepare", dispatch_sources, [*SOURCE_FEATURES, "propose_links"])
-    graph.add_conditional_edges("propose_links", dispatch_links, ["judge_link", "build_stories"])
-    graph.add_edge("judge_link", "build_stories")
+    graph.add_conditional_edges("prepare", dispatch_sources, [*SOURCE_FEATURES, "plan_grouping"])
+    graph.add_conditional_edges(
+        "plan_grouping", dispatch_grouping, ["group_stories", "build_stories"]
+    )
+    graph.add_edge("group_stories", "build_stories")
     graph.add_conditional_edges("build_stories", dispatch_relations, ["relate", "build_snapshots"])
     graph.add_edge("relate", "build_snapshots")
     graph.add_conditional_edges("build_snapshots", dispatch_readings, ["read", "finalize"])
