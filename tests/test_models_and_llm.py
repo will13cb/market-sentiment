@@ -202,3 +202,11 @@ def test_quotes_must_come_from_the_excerpt_agents_read(store):
         m.extract("event", d, "AAPL")
     prompt = m.client.calls[0]["messages"][0]["content"][0]["text"]
     assert "Hidden late claim" not in prompt
+
+
+def test_cut_off_reply_is_retried_with_more_room(store):
+    client = FakeClient([("", "max_tokens"), json.dumps(GOOD_EVENT)])
+    m = BedrockAgentModel(store, client=client)
+    out = m.extract("event", Document.model_validate(doc()), "AAPL")
+    assert out.direction == "positive"
+    assert [c["inferenceConfig"]["maxTokens"] for c in client.calls] == [2048, 4096]

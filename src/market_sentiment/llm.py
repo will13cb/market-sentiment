@@ -42,6 +42,7 @@ PRICES = {
 }
 
 MAX_ATTEMPTS = 3
+MAX_TOKENS_CEILING = 8192  # a reply cut off at max_tokens is retried with twice the room, up to this
 
 
 class BudgetExceeded(RuntimeError):
@@ -229,8 +230,13 @@ class BedrockAgentModel:
         sample: int = 0,
     ):
         last_error: Exception | None = None
+        limit = self.max_tokens
         for attempt in range(MAX_ATTEMPTS):
-            text = self._complete(task, prompt, attempt, sample)
+            text = self._complete(task, prompt, attempt, sample, limit)
+            if text == "incomplete reply: max_tokens":
+                # GPT-OSS reasons before answering; long texts can use up the output budget,
+                # and at temperature 0 a retry would stop at the same place. Retry with room.
+                limit = min(limit * 2, MAX_TOKENS_CEILING)
             try:
                 result = schema.model_validate_json(parse_json_object(text))
                 if check:
@@ -243,12 +249,14 @@ class BedrockAgentModel:
     def _cost(self, input_tokens: int, output_tokens: int) -> float:
         return (input_tokens * self.price_in + output_tokens * self.price_out) / 1_000_000
 
-    def _complete(self, task: str, prompt: str, attempt: int, sample: int = 0) -> str:
+    def _complete(self, task: str, prompt: str, attempt: int, sample: int = 0,
+                  max_tokens: int | None = None) -> str:
+        max_tokens = max_tokens or self.max_tokens
         # Each attempt and each sample has its own cache entry: a retry or a repeated sample
         # is a new call, and a rerun replays the same answers. Sample 0 keeps the key used
         # before samples existed, so earlier cached answers are reused as the first sample.
         fields = {"model": self.model_id, "prompt": prompt, "attempt": attempt,
-                  "max_tokens": self.max_tokens, "version": PROMPT_VERSION}
+                  "max_tokens": max_tokens, "version": PROMPT_VERSION}
         if sample:
             fields["sample"] = sample
         if self.temperature is not None:
@@ -259,7 +267,7 @@ class BedrockAgentModel:
             return cached[0]
         # Reserve the worst case (about 1 token per 3 characters, full max_tokens) so
         # concurrent calls can't jointly overshoot the cap.
-        worst = self._cost(len(prompt) // 3 + 100, self.max_tokens)
+        worst = self._cost(len(prompt) // 3 + 100, max_tokens)
         with self._lock:
             if self.store.spent_usd() + self._pending + worst > self.budget_usd:
                 raise BudgetExceeded(
@@ -271,7 +279,7 @@ class BedrockAgentModel:
             response = self.client.converse(
                 modelId=self.model_id,
                 messages=[{"role": "user", "content": [{"text": prompt}]}],
-                inferenceConfig={"maxTokens": self.max_tokens}
+                inferenceConfig={"maxTokens": max_tokens}
                 | ({} if self.temperature is None else {"temperature": self.temperature}),
             )
             usage = response.get("usage", {})
