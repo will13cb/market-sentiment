@@ -109,6 +109,11 @@ class S3Archive:
         self.client.put_object(Bucket=self.bucket, Key=f"{source}/retired/{self.run_id}.txt",
                                Body=body.encode(), IfNoneMatch="*")
 
+    def inbox(self, source: str) -> list[tuple[str, str]]:
+        """(file name, text) for files uploaded by hand to `inbox/<source>/`."""
+        return [(key.rsplit("/", 1)[-1], self._read(key))
+                for key in self._keys(f"inbox/{source}/") if not key.endswith("/")]
+
     def seen(self, source: str) -> set[str]:
         retired = self.retired(source)
         return {

@@ -4,7 +4,9 @@ Licensed text: archived only to the private S3 bucket, never the public reposito
 transcript is split into prepared remarks and Q&A, then into sections agents can read.
 
 Input list (`config/transcripts.txt`), one per line:  TICKER URL [YYYY-MM-DD]
-Fallback (`--from-dir`): files named TICKER_YYYY-MM-DD.txt or .html with pasted text.
+Fallbacks: files named TICKER_YYYY-MM-DD.txt or .html with pasted text, from a local
+folder (`--from-dir`) or from the bucket's `inbox/transcripts/` folder (`--from-inbox`),
+for example transcripts taken from a company's investor-relations site.
 """
 
 import hashlib
@@ -93,15 +95,21 @@ def split_transcript(text: str) -> dict[str, str]:
     return {"prepared": text[start:].strip(), "qa": ""}
 
 
-def documents_for(ticker: str, text: str, url: str | None, published: datetime) -> list[Document]:
+FILE_NAME = re.compile(r"([A-Za-z.]+)_(\d{4}-\d{2}-\d{2})\.(txt|html?)")
+DEFAULT_SOURCE = "motley-fool-transcript"
+ID_PREFIX = {DEFAULT_SOURCE: "fool"}  # other sources use their own name: company-ir:XOM:...
+
+
+def documents_for(ticker: str, text: str, url: str | None, published: datetime,
+                  source: str = DEFAULT_SOURCE) -> list[Document]:
     stamp = published.astimezone(EASTERN).date().isoformat()
     event_id = f"call:{ticker}:{stamp}"
     documents = []
     for part, body in split_transcript(text).items():
         for n, section in enumerate(split_sections(body), start=1):
             documents.append(Document(
-                document_id=f"fool:{ticker}:{stamp}:{part}-{n}",
-                text=section, source="motley-fool-transcript", source_type="transcript",
+                document_id=f"{ID_PREFIX.get(source, source)}:{ticker}:{stamp}:{part}-{n}",
+                text=section, source=source, source_type="transcript",
                 published_at=published, observed_at=published, symbols=[ticker],
                 event_ids=[event_id], url=url, collection="replay",
             ))
@@ -143,26 +151,47 @@ def collect(rows: list[dict], archive, web, *, delay: float = 10.0,
     return counts
 
 
-def import_dir(folder: Path, archive, *, now: Callable[[], datetime] = lambda: datetime.now(UTC),
-               log: Callable[[str], None] = print) -> dict[str, int]:
-    """Import pasted transcripts: files named TICKER_YYYY-MM-DD.txt or .html."""
+def import_files(files, archive, *, source: str, origin: str,
+                 now: Callable[[], datetime] = lambda: datetime.now(UTC),
+                 log: Callable[[str], None] = print) -> dict[str, int]:
+    """Import pasted transcripts given as (file name, text) pairs. Names must look like
+    TICKER_YYYY-MM-DD.txt or .html; others are skipped. `origin` prefixes the ID used to
+    remember what was imported (`file:` for a local folder, `inbox:` for the bucket)."""
     seen = archive.seen("transcripts")
     counts = {"transcripts": 0, "documents": 0}
-    for path in sorted(folder.glob("*")):
-        match = re.fullmatch(r"([A-Za-z.]+)_(\d{4}-\d{2}-\d{2})\.(txt|html?)", path.name)
-        if not match or f"file:{path.name}" in seen:
+    for name, raw in sorted(files):
+        match = FILE_NAME.fullmatch(name)
+        source_id = f"{origin}:{name}"
+        if not match or source_id in seen:
             continue
-        raw = path.read_text(errors="replace")
         text = html_to_text(raw) if match.group(3).startswith("htm") else raw
         documents = documents_for(match.group(1).upper(), text, None,
-                                  call_time(text, match.group(2)))
+                                  call_time(text, match.group(2)), source=source)
         fetched_at = now()
         archive.write("transcripts", Batch(
-            raw=[{"source_id": f"file:{path.name}", "imported_at": fetched_at.isoformat(),
-                  "sections": len(documents), "sha256": hashlib.sha256(raw.encode()).hexdigest()}],
-            documents=documents, ids=[f"file:{path.name}"],
+            raw=[{"source_id": source_id, "imported_at": fetched_at.isoformat(),
+                  "source": source, "sections": len(documents), "parser": PARSER_VERSION,
+                  "sha256": hashlib.sha256(raw.encode()).hexdigest()}],
+            documents=documents, ids=[source_id],
         ), fetched_at)
         counts["transcripts"] += 1
         counts["documents"] += len(documents)
-        log(f"{path.name}: {len(documents)} sections")
+        log(f"{name}: {len(documents)} sections ({source})")
     return counts
+
+
+def import_dir(folder: Path, archive, *, source: str = DEFAULT_SOURCE,
+               now: Callable[[], datetime] = lambda: datetime.now(UTC),
+               log: Callable[[str], None] = print) -> dict[str, int]:
+    """Import pasted transcripts from a local folder."""
+    files = [(p.name, p.read_text(errors="replace")) for p in folder.glob("*") if p.is_file()]
+    return import_files(files, archive, source=source, origin="file", now=now, log=log)
+
+
+def import_inbox(archive, *, source: str = "company-ir",
+                 now: Callable[[], datetime] = lambda: datetime.now(UTC),
+                 log: Callable[[str], None] = print) -> dict[str, int]:
+    """Import transcripts uploaded to the bucket's `inbox/transcripts/` folder. The inbox
+    files stay where they are; what was imported is remembered in the index."""
+    files = archive.inbox("transcripts")
+    return import_files(files, archive, source=source, origin="inbox", now=now, log=log)

@@ -93,6 +93,11 @@ def main(argv: list[str] | None = None) -> None:
     group = t.add_mutually_exclusive_group(required=True)
     group.add_argument("--list", type=Path, help="Lines: TICKER URL [YYYY-MM-DD]")
     group.add_argument("--from-dir", type=Path, help="Files TICKER_YYYY-MM-DD.txt|.html")
+    group.add_argument("--from-inbox", action="store_true",
+                       help="Same file names, uploaded to the bucket's inbox/transcripts/")
+    t.add_argument("--source-label",
+                   help="`source` for imported files (default: company-ir for the inbox, "
+                        "motley-fool-transcript for --from-dir)")
 
     r = add("forum", "Reddit posts (Arctic Shift) in the earnings windows", _licensed_target())
     r.add_argument("--windows", type=Path, required=True)
@@ -145,8 +150,15 @@ def main(argv: list[str] | None = None) -> None:
                                   replay=not args.live, log=log)
         elif args.source == "transcripts":
             archive = open_archive(args.archive)
-            if args.from_dir:
-                counts = transcripts.import_dir(args.from_dir, archive, log=log)
+            if args.from_inbox:
+                if not hasattr(archive, "inbox"):
+                    raise SystemExit("market-sentiment-collect: --from-inbox needs an s3:// archive")
+                counts = transcripts.import_inbox(archive, source=args.source_label or "company-ir",
+                                                  log=log)
+            elif args.from_dir:
+                counts = transcripts.import_dir(
+                    args.from_dir, archive, log=log,
+                    source=args.source_label or transcripts.DEFAULT_SOURCE)
             else:
                 counts = transcripts.collect(transcripts.parse_list(args.list.read_text()),
                                              archive, _web(), log=log)

@@ -124,7 +124,15 @@ tagging is. First corpus: 168 of 299 articles with full text, 131 headline + sum
 - `config/transcripts.txt` lists about 20 pages (`TICKER URL [YYYY-MM-DD]`). Each is
   fetched **once**, at least 10 seconds apart.
 - If a page can't be fetched, paste its text into files named `TICKER_YYYY-MM-DD.txt` in a
-  folder outside the repository and run `transcripts --from-dir <folder>`.
+  folder outside the repository and run `transcripts --from-dir <folder>`, or upload them
+  to the bucket's `inbox/transcripts/` folder and run Actions → collect →
+  `transcripts-inbox`. Inbox imports are recorded with `source: "company-ir"` and IDs like
+  `company-ir:XOM:2026-07-31:qa-3`; the inbox files themselves stay untouched.
+- **Imported from company investor-relations sites so far:** GOOGL 2026-07-22 (Q2, not on
+  fool.com) and XOM 2026-07-31 (Q2, a scanned PDF: OCR'd, OCR errors and page footers
+  fixed, a "Questions and Answers" line added before the operator opens Q&A). XOM's note
+  that earnings answers refer to adjusted earnings is kept, because it changes how the
+  numbers read.
 - Each transcript is split into prepared remarks and Q&A, then into sections
   (`fool:AAPL:2026-10-30:qa-2`), all sharing the event `call:<ticker>:<date>`.
 - `published_at` is the call time printed on the page (for example "5:00 p.m. ET"), or

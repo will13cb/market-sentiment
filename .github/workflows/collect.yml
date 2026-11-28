@@ -10,7 +10,7 @@ on:
       source:
         description: Which collector to run
         type: choice
-        options: [windows, edgar-backfill, fed, news, transcripts, forum, retire]
+        options: [windows, edgar-backfill, fed, news, transcripts, transcripts-inbox, forum, retire]
         default: news
       tickers:
         description: "Optional: only these tickers, space-separated (news, forum)"
@@ -79,6 +79,7 @@ jobs:
             fed)            market-sentiment-collect fed --archive archive ;;
             news)           market-sentiment-collect news --windows archive/windows.json "${extra[@]}" ;;
             transcripts)    market-sentiment-collect transcripts --list config/transcripts.txt ;;
+            transcripts-inbox) market-sentiment-collect transcripts --from-inbox ;;
             forum)          market-sentiment-collect forum --windows archive/windows.json "${extra[@]}" ;;
             retire)         market-sentiment-collect retire --retire-source "$RETIRE_SOURCE" --runs $RETIRE_RUNS --reason "$REASON" ;;
           esac

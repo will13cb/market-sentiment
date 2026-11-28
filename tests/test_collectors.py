@@ -358,3 +358,23 @@ def test_windows_latest_results_per_quarter_and_overrides():
     assert [w["accession"] for w in result["earnings"]["XOM"]] == ["new-q3", "new-q2"]
     assert [w["event_date"] for w in result["earnings"]["ZZZ"]] == ["2026-10-30", "2026-05-01"]
     assert "CIK0000000001" not in " ".join(sec.calls)  # override: EDGAR not consulted
+
+
+def test_transcripts_from_the_bucket_inbox_are_imported_once_with_their_source():
+    s3 = FakeS3()
+    s3.objects["inbox/transcripts/"] = b""  # the console's folder marker
+    s3.objects["inbox/transcripts/XOM_2026-07-31.txt"] = (
+        "Jul 31, 2026, 10:30 a.m. ET\n\nCEO: Good morning. (Synthetic.)\n\n"
+        "Questions and Answers\n\nOperator: Our first question.\nCEO: Answer.\n").encode()
+    s3.objects["inbox/transcripts/notes.txt"] = b"not a transcript name"
+    archive = S3Archive("b", client=s3, run_id="imp")
+    assert transcripts.import_inbox(archive, log=lambda _: None) == {"transcripts": 1,
+                                                                     "documents": 2}
+    docs = [json.loads(x) for x in s3.objects["transcripts/documents/imp-0001.jsonl"].decode()
+            .splitlines()]
+    assert {d["source"] for d in docs} == {"company-ir"}
+    assert [d["document_id"].rsplit(":", 1)[1] for d in docs] == ["prepared-1", "qa-1"]
+    assert docs[0]["published_at"] == "2026-07-31T14:30:00Z"
+    again = S3Archive("b", client=s3, run_id="imp2")
+    assert transcripts.import_inbox(again, log=lambda _: None)["transcripts"] == 0
+    assert docs[0]["document_id"] == "company-ir:XOM:2026-07-31:prepared-1"

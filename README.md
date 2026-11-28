@@ -174,6 +174,8 @@ FINNHUB_API_KEY=... market-sentiment-collect news --windows archive/windows.json
 | `--live` | news | off | Mark as live (`observed_at` = fetch time) instead of replay |
 | `--list` | transcripts | | Lines `TICKER URL [YYYY-MM-DD]`, e.g. `config/transcripts.txt` |
 | `--from-dir` | transcripts | | Pasted files `TICKER_YYYY-MM-DD.txt` or `.html` |
+| `--from-inbox` | transcripts | | The same file names, uploaded to the bucket's `inbox/transcripts/` folder (Actions: source `transcripts-inbox`) |
+| `--source-label` | transcripts | `company-ir` (inbox), `motley-fool-transcript` (folder) | `source` recorded for imported files; it also prefixes their IDs |
 | `--retire-source` | retire | | `news`, `transcripts` or `forum` |
 | `--runs` | retire | | Run IDs to mark superseded (the timestamp in the S3 object names, e.g. `20261128T181240Z`) |
 | `--reason` | retire | | Why, recorded in the marker |
