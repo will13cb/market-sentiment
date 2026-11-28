@@ -298,6 +298,10 @@ question, see [later-etfs-and-macro.md](later-etfs-and-macro.md)):
   per related document pair, 2 per stock reading) × `--samples`.
 - **Budget:** `--budget-usd` (default $25) caps total spend recorded in the store. Before
   each call, a worst-case estimate is reserved, so parallel calls can't overshoot.
+- **Tracing:** every cutoff writes `trace.jsonl` locally: node spans from a LangGraph
+  callback, and one record per LLM call from the model layer with its context (stage,
+  feature, stock, document, order) carried by a context variable, so parallel calls don't
+  mix. No prompt or reply text is recorded. `scripts/trace_view.py` summarises it.
 - **Store:** `data/store.sqlite` holds the cache (keyed by model, prompt, attempt, sample,
   temperature and prompt version), the spend ledger and snapshot history. It is git-ignored.
 

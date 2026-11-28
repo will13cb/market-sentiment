@@ -10,6 +10,7 @@ from .llm import DEFAULT_MODEL, BedrockAgentModel, BudgetExceeded, SampledModel,
 from .prompts import PROMPT_VERSION
 from .rules import RULES_VERSION
 from .store import Store
+from .trace import TraceCallback, Tracer
 
 
 def _parse_time(value: str) -> datetime:
@@ -91,6 +92,7 @@ def main(argv: list[str] | None = None) -> None:
         parser.error("give both --price-in and --price-out, or neither")
 
     store = Store(args.store)
+    tracer = Tracer()
     if args.stub:
         model = StubAgentModel()
     else:
@@ -98,7 +100,7 @@ def main(argv: list[str] | None = None) -> None:
         try:
             model = BedrockAgentModel(
                 store, args.model, budget_usd=args.budget_usd, region=args.region, prices=prices,
-                temperature=temperature,
+                temperature=temperature, tracer=tracer,
             )
         except ValueError as exc:
             parser.exit(2, f"market-sentiment: {exc}\n")
@@ -124,7 +126,8 @@ def main(argv: list[str] | None = None) -> None:
                     "macro_history": macro_history,
                     "news_index": news_index,
                 },
-                config={"max_concurrency": args.max_concurrency},
+                config={"max_concurrency": args.max_concurrency,
+                        "callbacks": [TraceCallback(tracer)]},
             )
         except (BudgetExceeded, ValueError) as exc:
             parser.exit(2, f"market-sentiment: {as_of.isoformat()}: {exc}\n")
@@ -146,6 +149,7 @@ def main(argv: list[str] | None = None) -> None:
         quarantined = sorted(result.get("quarantined", []),
                              key=lambda q: (q.symbol, q.stage, q.document_ids))
         _write_jsonl(out / "quarantine.jsonl", quarantined)
+        Tracer.write(out / "trace.jsonl", tracer.take())
         for snap in result["results"]:
             store.save_snapshot(snap, PROMPT_VERSION)
         for snap in result.get("macro_snapshots", []):

@@ -137,7 +137,7 @@ of input means, and [docs/data-sources.md](docs/data-sources.md) for where to ge
 
 ## Outputs
 
-Per cutoff, `--out-dir/<YYYYMMDDTHHMMSSZ>/` contains eight files:
+Per cutoff, `--out-dir/<YYYYMMDDTHHMMSSZ>/` contains nine files:
 
 - `measurements.jsonl`: one record per (document, symbol) with all specialist labels,
   quotes and deterministic fields
@@ -152,6 +152,11 @@ Per cutoff, `--out-dir/<YYYYMMDDTHHMMSSZ>/` contains eight files:
   conference; [design.md section 7](docs/design.md#7-snapshot-output-agents-4)). Empty when
   no Fed documents are in the window.
 - `quarantine.jsonl`: steps that gave no valid answer after retries, with the error
+- `trace.jsonl`: a local trace, one record per graph node run and per LLM call (stage,
+  feature, stock, document, sample, order, duration, tokens, cost, cache hit, retries;
+  never prompt or reply text). Summarise with `python scripts/trace_view.py <folder>`, or
+  `--gantt AAPL` for a mermaid timeline of one stock's calls. Nothing is sent to a hosted
+  tracing service, because prompts contain licensed text.
 
 ## Collect real documents (ingestion only)
 

@@ -10,6 +10,7 @@ import hashlib
 import json
 import re
 import threading
+import time
 from collections import Counter
 from dataclasses import dataclass
 from difflib import SequenceMatcher
@@ -17,6 +18,7 @@ from typing import Callable, Protocol
 
 from pydantic import BaseModel, ValidationError
 
+from . import trace
 from .models import Document
 from .prompts import (
     PROMPT_VERSION,
@@ -157,7 +159,9 @@ class BedrockAgentModel:
         max_tokens: int = 2048,
         temperature: float | None = None,
         client=None,
+        tracer=None,
     ):
+        self.tracer = tracer  # trace.Tracer or None: one record per call, no text
         if prices is None and model_id not in PRICES:
             raise ValueError(f"no price known for {model_id}; pass --price-in and --price-out")
         self.model_id = model_id
@@ -249,6 +253,9 @@ class BedrockAgentModel:
                 return result
             except (ValidationError, ValueError) as exc:
                 last_error = exc
+                if self.tracer:
+                    self.tracer.record("invalid", task=task, attempt=attempt, sample=sample,
+                                       error=str(exc)[:160])
         raise ValueError(f"{task}: no valid answer after {MAX_ATTEMPTS} attempts: {last_error}")
 
     def _cost(self, input_tokens: int, output_tokens: int) -> float:
@@ -269,7 +276,12 @@ class BedrockAgentModel:
         key = hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
         cached = self.store.cache_get(key)
         if cached:
+            if self.tracer:
+                self.tracer.record("llm", task=task, attempt=attempt, sample=sample,
+                                   cache_hit=True, tokens_in=cached[1], tokens_out=cached[2],
+                                   usd=0.0, duration_ms=0.0)
             return cached[0]
+        started = time.perf_counter()
         # Reserve the worst case (about 1 token per 3 characters, full max_tokens) so
         # concurrent calls can't jointly overshoot the cap.
         worst = self._cost(len(prompt) // 3 + 100, max_tokens)
@@ -295,6 +307,13 @@ class BedrockAgentModel:
         finally:
             with self._lock:
                 self._pending -= worst
+        if self.tracer:
+            self.tracer.record(
+                "llm", task=task, attempt=attempt, sample=sample, cache_hit=False,
+                tokens_in=tokens_in, tokens_out=tokens_out, max_tokens=max_tokens,
+                usd=round(self._cost(tokens_in, tokens_out), 6),
+                duration_ms=round((time.perf_counter() - started) * 1000, 1),
+                stop_reason=response.get("stopReason"))
         if response.get("stopReason") not in {"end_turn", "stop_sequence"}:
             # Not cached: an incomplete reply should be retried, not replayed.
             return f"incomplete reply: {response.get('stopReason')}"
@@ -347,9 +366,12 @@ class SampledModel:
         self.name = base.name if samples == 1 else f"{base.name}:samples-{samples}"
 
     def extract(self, feature: str, document: Document, symbol: str) -> Labelled:
-        answers = [
-            self.base.extract(feature, document, symbol, sample=i) for i in range(self.samples)
-        ]
+        with trace.context(stage="extract", feature=feature, symbol=symbol,
+                           document_id=document.document_id):
+            answers = [
+                self.base.extract(feature, document, symbol, sample=i)
+                for i in range(self.samples)
+            ]
         fields = [f for f in type(answers[0]).model_fields if f != "quote"]
         majority, agreement = {}, {}
         for field in fields:
@@ -382,8 +404,11 @@ class SampledModel:
             winner, _, unanimous = _majority(answers, key=json.dumps)
             return winner, unanimous
 
-        forward, forward_u = ask(ordered)
-        backward, backward_u = ask(list(reversed(ordered)))
+        with trace.context(stage="group", symbol=symbol, units=len(ids)):
+            with trace.context(order="forward"):
+                forward, forward_u = ask(ordered)
+            with trace.context(order="backward"):
+                backward, backward_u = ask(list(reversed(ordered)))
         check = classify_order(json.dumps(forward), json.dumps(backward), forward_u, backward_u,
                                self.samples)
         return forward, backward, check, repaired
@@ -399,7 +424,12 @@ class SampledModel:
             winner, _, unanimous = _majority(answers)
             return winner, unanimous
 
-        (forward, forward_u), (backward, backward_u) = ask(False), ask(True)
+        with trace.context(stage="relate", symbol=symbol, document_id=later.document_id,
+                           anchor_id=earlier.document_id):
+            with trace.context(order="forward"):
+                forward, forward_u = ask(False)
+            with trace.context(order="backward"):
+                backward, backward_u = ask(True)
         check = classify_order(forward, backward, forward_u, backward_u, self.samples)
         return (forward if check == "stable" else "uncertain"), check
 
@@ -413,7 +443,11 @@ class SampledModel:
             winner, _, unanimous = _majority(answers, key=lambda r: (r.direction, r.confidence))
             return winner, unanimous
 
-        (forward, forward_u), (backward, backward_u) = ask(payloads[0]), ask(payloads[1])
+        with trace.context(stage="read", symbol=symbol):
+            with trace.context(order="forward"):
+                forward, forward_u = ask(payloads[0])
+            with trace.context(order="backward"):
+                backward, backward_u = ask(payloads[1])
         check = classify_order((forward.direction, forward.confidence),
                                (backward.direction, backward.confidence),
                                forward_u, backward_u, self.samples)

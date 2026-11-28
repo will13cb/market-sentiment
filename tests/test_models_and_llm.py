@@ -1,5 +1,6 @@
 import json
 import re
+from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
@@ -213,3 +214,29 @@ def test_cut_off_reply_is_retried_with_more_room(store):
     out = m.extract("event", Document.model_validate(doc()), "AAPL")
     assert out.direction == "positive"
     assert [c["inferenceConfig"]["maxTokens"] for c in client.calls] == [2048, 4096]
+
+
+def test_trace_records_calls_without_text(store, tmp_path):
+    import importlib.util
+
+    from market_sentiment.llm import SampledModel
+    from market_sentiment.trace import Tracer
+
+    tracer = Tracer()
+    m = BedrockAgentModel(store, client=FakeClient([json.dumps(GOOD_EVENT)] * 3), tracer=tracer)
+    d = Document.model_validate(doc())
+    SampledModel(m, samples=3).extract("event", d, "AAPL")
+    SampledModel(m, samples=3).extract("event", d, "AAPL")  # all cached now
+    calls = [r for r in tracer.records if r["kind"] == "llm"]
+    assert len(calls) == 6 and sum(r["cache_hit"] for r in calls) == 3
+    assert {r["feature"] for r in calls} == {"event"} and calls[0]["document_id"] == d.document_id
+    assert all("prompt" not in r and "text" not in r for r in tracer.records)
+    (tmp_path / "trace.jsonl").write_text("".join(json.dumps(r) + "\n" for r in tracer.take()))
+    spec = importlib.util.spec_from_file_location(
+        "trace_view", Path(__file__).parents[1] / "scripts" / "trace_view.py")
+    view = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(view)
+    summary = view.summary(view.load(tmp_path))
+    assert summary["llm_calls"] == 6 and summary["cache_hits"] == 3
+    assert summary["by_stage"]["extract:event"]["calls"] == 6
+    assert "gantt" in view.gantt(view.load(tmp_path), "AAPL")
