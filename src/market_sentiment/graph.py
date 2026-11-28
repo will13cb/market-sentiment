@@ -55,6 +55,7 @@ class GraphState(TypedDict, total=False):
     macro_history: list[MacroSnapshot]
     eligible: list[Document]
     known_events: list[KnownEvent]
+    news_index: list[dict]  # vendor news items (symbol, published_at), for attention counts
     measurements: Annotated[list[Measurement], operator.add]
     macro_measurements: Annotated[list[MacroMeasurement], operator.add]
     macro_snapshots: list[MacroSnapshot]
@@ -136,7 +137,8 @@ def build_source_subgraph(route: str, model: SampledModel, strict: bool = False)
                     MacroMeasurement(
                         document_id=document.document_id, symbol=symbol,
                         kind=rules.fed_kind(document.document_id), source=document.source,
-                        available_at=document.available_at, text_sha256=_sha256(document.text),
+                        available_at=rules.available_at(document),
+                        text_sha256=_sha256(document.text),
                         event_ids=document.event_ids, collection=document.collection,
                         model=model.name, prompt_version=PROMPT_VERSION,
                         policy_stance=stance, policy_focus=outputs["policy_focus"],
@@ -157,7 +159,7 @@ def build_source_subgraph(route: str, model: SampledModel, strict: bool = False)
                     section=rules.transcript_section(document)
                     if document.source_type == "transcript" else None,
                     credibility=rules.credibility(document.source_type, document.source),
-                    available_at=document.available_at,
+                    available_at=rules.available_at(document),
                     text_sha256=_sha256(document.text),
                     event_ids=document.event_ids,
                     engagement=document.engagement,
@@ -166,11 +168,12 @@ def build_source_subgraph(route: str, model: SampledModel, strict: bool = False)
                     flags=rules.flags(
                         document.text,
                         outputs["integrity"].manipulation if outputs.get("integrity") else None,
+                        document.published_at,
                     ),
                     model=model.name,
                     prompt_version=PROMPT_VERSION,
                     event=event,
-                    fact=outputs["fact"],
+                    fact=outputs.get("fact"),
                     crowd=outputs.get("crowd"),
                     integrity=outputs.get("integrity"),
                     relevance=outputs["relevance"],
@@ -215,7 +218,7 @@ def build_graph(base_model: AgentModel, samples: int = 1, strict: bool = False):
             seen[document.document_id] = document
         start = as_of - timedelta(hours=hours)
         eligible = sorted(
-            (d for d in seen.values() if start < d.available_at <= as_of),
+            (d for d in seen.values() if start < rules.available_at(d) <= as_of),
             key=lambda d: d.document_id,
         )
         events = [KnownEvent.model_validate(e) for e in state.get("events", [])]
@@ -372,6 +375,8 @@ def build_graph(base_model: AgentModel, samples: int = 1, strict: bool = False):
                 analytics.snapshot(
                     symbol, state["as_of"], state["window_hours"], model.name, measurements,
                     state["stories"], state["known_events"], state.get("history", []),
+                    news_available=analytics.news_available(
+                        state.get("news_index"), symbol, state["as_of"], state["window_hours"]),
                 )
                 for symbol in state["symbols"]
             ]

@@ -146,5 +146,5 @@ def test_cli_writes_macro_files(tmp_path):
                    check=True, capture_output=True, text=True)
     run_dir = out / "20261109T230000Z"
     [macro] = (run_dir / "macro_snapshots.jsonl").read_text().splitlines()
-    assert json.loads(macro)["schema_version"] == "macro-1"
+    assert json.loads(macro)["schema_version"] == "macro-2"
     assert len((run_dir / "macro_measurements.jsonl").read_text().splitlines()) == 2

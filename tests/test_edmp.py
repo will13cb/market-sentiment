@@ -39,6 +39,7 @@ def macro(as_of=AS_OF, balance=0.5):
     return MacroSnapshot(symbol="FED", as_of=as_of, window_hours=168, model="m",
                          document_count=2, meetings=["fomc:2026-10-28"],
                          stance_counts={"hawkish": 2}, stance_balance=balance,
+                         stance_balance_sections=balance,
                          stance_balance_by_kind={}, statement_presser_gap=0.67,
                          focus_counts={}, guidance_counts={}, guidance_certainty_mean=None,
                          previous_as_of=None, stance_change=None, replay_share=1.0,
@@ -52,7 +53,9 @@ def stock(symbol="AAPL"):
                  sufficient=True, insufficient_reasons=[], rules_version="rules-5")
     return AgentSnapshot(
         symbol=symbol, as_of=AS_OF, window_hours=168, model="m", document_count=3,
-        mention_only_count=0, peer_count=0, roundup_count=0, off_target_news_share=None,
+        mention_only_count=0, summary_document_count=0, later_edit_flagged_count=0,
+        news_available_count=None, tone_mean_documents=0.5, source_tone={},
+        news_fact_framing_gap=None, call_prepared_qa_gap=None, peer_count=0, roundup_count=0, off_target_news_share=None,
         flagged_count=0, promotion_flagged_count=0, story_count=1, tone_mean=0.5, tone_std=0,
         event_type_counts={}, event_type_tone={}, claim_status_shares={},
         heavy_hedging_share=None, social_document_count=0, social_engagement=0,
@@ -103,7 +106,7 @@ def test_stock_snapshots_join_their_asset_and_reload_is_idempotent(conn):
     assert rows == {"AAPL": 0.67, "SPY": None}
     assert conn.execute("SELECT count(*) FROM analytics.agent_sentiment_snapshots").fetchone() == (1,)
     stored = conn.execute("SELECT snapshot FROM analytics.agent_sentiment_snapshots").fetchone()[0]
-    assert stored["schema_version"] == "agents-4"
+    assert stored["schema_version"] == "agents-5"
 
 
 def test_other_versions_are_not_joined(conn):

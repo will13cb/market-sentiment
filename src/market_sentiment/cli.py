@@ -46,6 +46,9 @@ def main(argv: list[str] | None = None) -> None:
                         help="Document JSONL file(s), e.g. archive/documents/*.jsonl")
     parser.add_argument("--events", type=Path, nargs="+",
                         help="Known-event JSONL file(s) for coverage (optional)")
+    parser.add_argument("--news-index", type=Path, nargs="+",
+                        help="Vendor news index JSONL (symbol, published_at) for attention "
+                             "counts on the vendor's full list (optional)")
     parser.add_argument("--symbols", nargs="+", required=True, help="Stocks, e.g. AAPL MSFT")
     times = parser.add_mutually_exclusive_group(required=True)
     times.add_argument("--as-of", nargs="+", help="Snapshot cutoff(s), ISO-8601 with timezone")
@@ -75,6 +78,7 @@ def main(argv: list[str] | None = None) -> None:
         cutoffs = sorted({_parse_time(value) for value in raw})
         documents = _read_jsonl(args.input)
         events = _read_jsonl(args.events)
+        news_index = _read_jsonl(args.news_index)
     except (OSError, ValueError) as exc:
         parser.exit(2, f"market-sentiment: {exc}\n")
     if args.max_concurrency < 1 or args.window_hours < 1 or args.samples < 1:
@@ -118,6 +122,7 @@ def main(argv: list[str] | None = None) -> None:
                     "symbols": args.symbols,
                     "history": history,
                     "macro_history": macro_history,
+                    "news_index": news_index,
                 },
                 config={"max_concurrency": args.max_concurrency},
             )

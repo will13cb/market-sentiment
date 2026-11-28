@@ -161,7 +161,8 @@ def test_fact_perception_gap_and_change_over_time():
     assert first.fact_perception_gap == -2.0 and first.fact_perception_divergent
     later = T0 + timedelta(hours=25)
     future = first.model_copy(update={"as_of": later + timedelta(hours=1)})
-    second = snapshot("AAPL", later, 24, "m", ms[:1], stories, [], [first, future])
+    second = snapshot("AAPL", later, 24, "m", ms[:1], grouped(ms[:1], [["f"]]), [],
+                      [first, future])
     assert second.previous_as_of == first.as_of  # the future snapshot is ignored
     assert second.tone_change == pytest.approx(1.0) and second.attention_change == -50
 

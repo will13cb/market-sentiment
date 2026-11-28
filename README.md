@@ -93,6 +93,7 @@ built-in price table. Claude Haiku 4.5
 | --- | --- | --- |
 | `--input` | required | One or more document JSONL files, e.g. `archive/documents/*.jsonl` |
 | `--events` | none | One or more known-event JSONL files, for known-event coverage |
+| `--news-index` | none | Vendor news index JSONL (symbol, published_at) from `market-sentiment-collect news --index-only`, for `news_available_count` |
 | `--symbols` | required | Stocks to snapshot, e.g. `AAPL MSFT NVDA` |
 | `--as-of` | one of these two | One or more cutoffs, ISO-8601 with timezone. Run oldest first. |
 | `--as-of-file` | | A file with one cutoff per line (for backfills) |
@@ -188,6 +189,7 @@ FINNHUB_API_KEY=... market-sentiment-collect news --windows archive/windows.json
 | `--windows` | edgar, news, forum | | `windows.json` to collect for (replay) |
 | `--tickers` | news, forum | all | Only these tickers |
 | `--per-window` | news, forum | `15` / `10` | Items kept per ticker window |
+| `--index-only` | news | off | Record the vendor's full item list (IDs and times, no text) per window, for attention counts; fetches no articles |
 | `--live` | news | off | Mark as live (`observed_at` = fetch time) instead of replay |
 | `--list` | transcripts | | Lines `TICKER URL [YYYY-MM-DD]`, e.g. `config/transcripts.txt` |
 | `--from-dir` | transcripts | | Pasted files `TICKER_YYYY-MM-DD.txt` or `.html` |

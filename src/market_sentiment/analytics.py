@@ -172,7 +172,8 @@ def stories_from_groups(
                     event_ids=sorted({e for m in members for e in m.event_ids}),
                     event_type=sorted(t for t, n in types.items() if n == top)[0],
                     source_types=sorted({m.source_type for m in members}),
-                    tone_mean=_r(mean(m.tone for m in members)),
+                    tone_mean=_r(mean(m.tone for m in members if rules.scores_tone(m)))
+                    if any(rules.scores_tone(m) for m in members) else None,
                 )
             )
     return sorted(stories, key=lambda s: (s.symbol, s.first_available_at, s.story_id))
@@ -277,21 +278,39 @@ def snapshot(
     stories: list[Story],
     known_events: list[KnownEvent],
     history: list[AgentSnapshot],
+    news_available: int | None = None,
 ) -> AgentSnapshot:
     all_mine = [m for m in measurements if m.symbol == symbol]
     mine = scored(all_mine)
-    tones = [m.tone for m in mine]
+    # Narrative features read only full text without a later-edit flag (rules.scores_tone);
+    # summaries still count for events, relevance, stories and coverage.
+    toned = [m for m in mine if rules.scores_tone(m)]
+    tones = [m.tone for m in toned]
     social = [m for m in mine if m.source_type == "social"]
+    story_tones = [s.tone_mean for s in stories
+                   if s.symbol == symbol and s.tone_mean is not None]
 
     by_type: dict[str, list[float]] = {}
     for m in mine:
-        by_type.setdefault(m.event.event_type, []).append(m.tone)
+        by_type.setdefault(m.event.event_type, [])
+        if rules.scores_tone(m):
+            by_type[m.event.event_type].append(m.tone)
 
     def factual_m(m):
         return rules.is_factual(m.source_type, m.fact.claim_status, m.section)
 
-    factual = [m.tone for m in mine if factual_m(m)]
-    perceived = [m.tone for m in mine if not factual_m(m)]
+    factual = [m.tone for m in toned if factual_m(m)]
+    perceived = [m.tone for m in toned if not factual_m(m)]
+
+    def source_key(m):
+        return f"call_{m.section or 'prepared'}" if m.source_type == "transcript" else m.source_type
+
+    by_source: dict[str, list[float]] = {}
+    for m in toned:
+        by_source.setdefault(source_key(m), []).append(m.tone)
+    news_fact = [m.tone for m in toned if m.source_type == "news" and factual_m(m)]
+    news_frame = [m.tone for m in toned if m.source_type == "news" and not factual_m(m)]
+    with_fact = [m for m in mine if m.fact is not None]
     factual_tone = mean(factual) if factual else None
     perceived_tone = mean(perceived) if perceived else None
     gap = perceived_tone - factual_tone if factual and perceived else None
@@ -304,7 +323,7 @@ def snapshot(
         key=lambda h: h.as_of,
         default=None,
     )
-    tone_mean = mean(tones) if tones else None
+    tone_mean = mean(story_tones) if story_tones else None
     engagement = sum(m.engagement or 0 for m in social)
 
     unflagged = [m for m in all_mine if not set(m.flags) & rules.EXCLUDING_FLAGS]
@@ -312,8 +331,8 @@ def snapshot(
     transcripts = [m for m in mine if m.source_type == "transcript"]
     management = [m.management for m in transcripts if m.management is not None]
     pressure = [m.qa_pressure for m in transcripts if m.qa_pressure is not None]
-    news_tones = [m.tone for m in mine if m.source_type == "news"]
-    social_tones = [m.tone for m in social]
+    news_tones = [m.tone for m in toned if m.source_type == "news"]
+    social_tones = [m.tone for m in social if rules.scores_tone(m)]
 
     return AgentSnapshot(
         symbol=symbol,
@@ -322,6 +341,9 @@ def snapshot(
         model=model,
         document_count=len(mine),
         mention_only_count=len([m for m in unflagged if m.relevance.relevance == "mention"]),
+        summary_document_count=len([m for m in mine if m.text_kind == "summary"]),
+        later_edit_flagged_count=len([m for m in mine if "possible_later_edit" in m.flags]),
+        news_available_count=news_available,
         peer_count=len([m for m in unflagged if m.relevance.relevance == "peer"]),
         roundup_count=len([m for m in unflagged if m.relevance.relevance == "roundup"]),
         off_target_news_share=_share(
@@ -330,14 +352,16 @@ def snapshot(
         promotion_flagged_count=len([m for m in mine if "promotion_spam" in m.flags]),
         story_count=len([s for s in stories if s.symbol == symbol]),
         tone_mean=_r(tone_mean),
-        tone_std=_r(pstdev(tones)) if tones else None,
-        event_type_counts={k: len(v) for k, v in sorted(by_type.items())},
-        event_type_tone={k: _r(mean(v)) for k, v in sorted(by_type.items())},
+        tone_std=_r(pstdev(story_tones)) if story_tones else None,
+        tone_mean_documents=_r(mean(tones)) if tones else None,
+        source_tone={k: _r(mean(v)) for k, v in sorted(by_source.items())},
+        event_type_counts=dict(sorted(Counter(m.event.event_type for m in mine).items())),
+        event_type_tone={k: _r(mean(v)) for k, v in sorted(by_type.items()) if v},
         claim_status_shares={
-            k: _r(v / len(mine))
-            for k, v in sorted(Counter(m.fact.claim_status for m in mine).items())
+            k: _r(v / len(with_fact))
+            for k, v in sorted(Counter(m.fact.claim_status for m in with_fact).items())
         },
-        heavy_hedging_share=_share(mine, lambda m: m.fact.hedging == "heavy"),
+        heavy_hedging_share=_share(with_fact, lambda m: m.fact.hedging == "heavy"),
         social_document_count=len(social),
         social_engagement=engagement,
         crowd_emotion_counts=dict(sorted(Counter(c.emotion for c in crowd).items())),
@@ -360,6 +384,10 @@ def snapshot(
         perceived_tone=_r(perceived_tone),
         fact_perception_gap=_r(gap),
         fact_perception_divergent=None if gap is None else abs(gap) >= rules.DIVERGENCE_THRESHOLD,
+        news_fact_framing_gap=_r(mean(news_frame) - mean(news_fact))
+        if news_fact and news_frame else None,
+        call_prepared_qa_gap=_r(mean(by_source["call_qa"]) - mean(by_source["call_prepared"]))
+        if "call_qa" in by_source and "call_prepared" in by_source else None,
         previous_as_of=previous.as_of if previous else None,
         tone_change=_r(tone_mean - previous.tone_mean)
         if previous and tone_mean is not None and previous.tone_mean is not None
@@ -380,6 +408,19 @@ def snapshot(
         coverage=coverage(symbol, stories, measurements, known_events, as_of, window_hours),
         reading=None,
         reading_order_stable=None,
+    )
+
+
+def news_available(index: list[dict] | None, symbol: str, as_of: datetime,
+                   window_hours: int) -> int | None:
+    """Vendor news items for the symbol published in the window: attention measured on the
+    vendor's full list, not on the capped sample that was collected. None without an index."""
+    if not index:
+        return None
+    start = as_of - timedelta(hours=window_hours)
+    return sum(
+        1 for row in index if row["symbol"] == symbol
+        and start < datetime.fromisoformat(str(row["published_at"]).replace("Z", "+00:00")) <= as_of
     )
 
 
@@ -407,6 +448,7 @@ def reading_payload(
         "document_count", "tone_mean", "tone_std", "event_type_counts", "claim_status_shares",
         "social_document_count", "crowd_emotion_counts", "stance_agreement", "factual_tone",
         "perceived_tone", "fact_perception_gap", "tone_change", "transcript_document_count",
+        "source_tone", "news_fact_framing_gap", "call_prepared_qa_gap", "summary_document_count",
         "management_tone_counts", "management_guidance_counts", "qa_pressure_mean",
         "qa_topic_counts", "retail_news_gap",
     )
@@ -438,7 +480,8 @@ def macro_snapshot(
     for m in mine:
         by_kind.setdefault(m.kind, []).append(m.stance_score)
     kind_balance = {k: _r(mean(v)) for k, v in sorted(by_kind.items())}
-    balance = mean(scores) if scores else None
+    # Each kind once: the press conference's many sections don't outvote the statement.
+    balance = mean(mean(v) for v in by_kind.values()) if by_kind else None
     previous = max(
         (h for h in history if h.symbol == symbol and h.as_of < as_of),
         key=lambda h: h.as_of,
@@ -453,6 +496,7 @@ def macro_snapshot(
         meetings=sorted({e for m in mine for e in m.event_ids}),
         stance_counts=dict(sorted(Counter(m.policy_stance.stance for m in mine).items())),
         stance_balance=_r(balance),
+        stance_balance_sections=_r(mean(scores)) if scores else None,
         stance_balance_by_kind=kind_balance,
         # The Chair's words minus the Committee's statement: does the press conference
         # sound more hawkish (+) or more dovish (-) than the statement?

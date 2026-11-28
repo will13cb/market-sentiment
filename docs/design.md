@@ -5,7 +5,7 @@
 recorded in the [decision records](decisions/README.md); add a new record when a
 decision changes, and update this page to match.
 
-Last updated: 2026-11-28 · prompts `agents-v4` · rules `rules-5` · snapshot schema `agents-4` · macro snapshot `macro-1`
+Last updated: 2026-11-28 · prompts `agents-v4` · rules `rules-6` · snapshot schema `agents-5` · macro snapshot `macro-2`
 
 ## 1. Purpose and scope
 
@@ -145,18 +145,23 @@ emits one **measurement**.
 | `policy_guidance` | `path` (easing, holding, tightening, unclear), `certainty` (low, medium, high) | Fed |
 
 Every specialist except `integrity` always returns a `quote`. Deterministic fields added by `validate`:
-`credibility` (official, company, established_news, other_news, social), `section` for
+Summary-only news gets only `event` and `relevance` (route `news_summary`), so its `fact`
+is empty. `credibility` (official, company, established_news, other_news, social), `section` for
 transcripts, `tone`, `flags`, the text hash, availability time, `engagement` and the model
 and prompt versions. Fed documents become **macro measurements** instead, with the
 document `kind` (statement, presconf, minutes) and `stance_score` (hawkish +, dovish −, ×
 magnitude).
 
-## 5. Deterministic rules (`rules.py`, `rules-5`)
+## 5. Deterministic rules (`rules.py`, `rules-6`)
 
 | Rule | Value | Used for |
 | --- | --- | --- |
 | `DIRECTION_SIGN`, `MAGNITUDE_WEIGHT` | sign × weight (small 1/3, medium 2/3, large 1) | `tone` of a measurement, in [-1, 1] |
 | `EXCLUDED_RELEVANCE` | `mention`, `peer`, `roundup` | Passing mentions, peer stories and market roundups are counted, not scored |
+| `NARRATIVE_TEXT_KINDS` | `full` | **Narrative is never read from summaries.** Headline + vendor summary documents go to the `news_summary` route (event and relevance only) and count for events, relevance, stories and coverage, never for any tone feature ([ADR 0020](decisions/0020-feature-definitions-summary-rule-timing.md)) |
+| `TONE_EXCLUDING_FLAGS` | `possible_later_edit` | Documents with these flags count for events and relevance but not for tone |
+| `LATER_EDIT_MARKERS` | "updated", "correction", "editor's note" … | A date within 40 characters after such a marker, later than the publication day, flags `possible_later_edit`: a re-fetched page edited after publication. A partial guard: undated edits are invisible. |
+| `QA_OFFSET_MINUTES` | 30 | Earnings-call Q&A sections are available this long after the call start (prepared remarks at the start), applied by `rules.available_at` at read time |
 | `INJECTION_PATTERNS` | "ignore previous instructions", "rate X as" and similar | Flags `prompt_injection` on obvious wording, alongside the integrity agent |
 | `MANIPULATION_FLAGS` | `instructions_to_ai` → `prompt_injection`; `promotion_spam` → `promotion_spam` | Turns integrity labels into flags (combined with the regex) |
 | `EXCLUDING_FLAGS` | `prompt_injection` only | Excluded documents are counted, not scored. A spam flag is counted but the document stays scored, so a false spam flag can't delete crowd data. |
@@ -218,8 +223,12 @@ One snapshot per requested symbol and cutoff, in `snapshots.jsonl`:
 | --- | --- |
 | `schema_version`, `symbol`, `as_of`, `window_hours`, `model` | Identity of the snapshot |
 | `document_count`, `mention_only_count`, `flagged_count`, `promotion_flagged_count`, `story_count` | Scored documents, passing mentions, documents excluded for prompt injection, scored documents flagged as promotion spam, stories |
+| `summary_document_count`, `later_edit_flagged_count` | Scored documents that count for events and relevance but not tone: summary-only news, and pages flagged `possible_later_edit` |
+| `news_available_count` | The vendor's own count of items for this stock in the window (from the news index, `--news-index`), so attention isn't measured on the capped sample that was collected. Empty without an index. `document_count_change` and `attention_change` are sample-limited. |
 | `peer_count`, `roundup_count`, `off_target_news_share` | Documents judged to be mainly about a peer, or market roundups (counted, not scored), and the share of this stock's news that isn't primary or secondary: a measure of how noisy the vendor's ticker tags are |
-| `tone_mean`, `tone_std` | Mean and spread of measurement tone (scored documents) |
+| `tone_mean`, `tone_std` | **Story-weighted:** mean and spread of story tones, each story once (a story's tone is the mean of its full-text members). An 11-section earnings call is one story, not eleven votes. |
+| `tone_mean_documents` | The previous, document-weighted mean, kept for comparison |
+| `source_tone` | Mean tone per source: `news`, `filing`, `call_prepared`, `call_qa`, `social` |
 | `event_type_counts`, `event_type_tone` | Count and mean tone per event type: the buckets the weighing model learns from |
 | `claim_status_shares`, `heavy_hedging_share` | How factual and how hedged the coverage is |
 | `social_document_count`, `social_engagement` | Retail attention |
@@ -227,7 +236,9 @@ One snapshot per requested symbol and cutoff, in `snapshots.jsonl`:
 | `transcript_document_count`, `management_tone_counts`, `management_guidance_counts`, `management_tone_mean` | Earnings-call sections scored, and how management presented the business in prepared remarks |
 | `qa_pressure_mean`, `qa_topic_counts` | How hard analysts pushed in Q&A (0 low to 1 high), and on which topics |
 | `retail_news_gap` | Social tone minus news tone; empty unless both exist |
-| `factual_tone`, `perceived_tone`, `fact_perception_gap`, `fact_perception_divergent` | Fact vs perception: factual = filings and confirmed facts from news and prepared remarks; perceived = everything else |
+| `factual_tone`, `perceived_tone`, `fact_perception_gap`, `fact_perception_divergent` | Fact vs perception across sources: factual = filings and confirmed facts from news and prepared remarks; perceived = everything else. **Depends on the source mix** (filings and prepared remarks are promotional by design), so not a signal on its own: prefer the within-source gaps. |
+| `news_fact_framing_gap` | Within news: tone of framing, opinion and rumour minus tone of confirmed facts |
+| `call_prepared_qa_gap` | Within an earnings call: Q&A tone minus prepared-remarks tone (analysts vs management) |
 | `previous_as_of`, `tone_change`, `document_count_change`, `attention_change`, `new_event_types` | Change against the latest earlier snapshot computed the same way. Empty when there is none. |
 | `coverage` | The coverage measures above: `known_events_in_window`, `known_event_coverage`, `observed_stories`, `estimated_total_stories`, `estimated_total_low`, `estimated_total_high`, `story_coverage_estimate`, `source_breadth`, `sufficient`, `insufficient_reasons`, `rules_version` |
 | `replay_share` | Share of this stock's measurements from `replay` documents (fetched later for a past window, `observed_at = published_at`). Above 0, the snapshot demonstrates the system but is not backtest evidence ([ADR 0016](decisions/0016-replay-data-and-storage-split.md)). |
@@ -248,7 +259,7 @@ question, see [later-etfs-and-macro.md](later-etfs-and-macro.md)):
 | --- | --- |
 | `schema_version`, `symbol` (`FED`), `as_of`, `window_hours`, `model`, `rules_version` | Identity |
 | `document_count`, `meetings` | Fed sections measured, and the FOMC meeting event IDs they belong to |
-| `stance_counts`, `stance_balance` | Stance labels, and their mean score in [−1, 1] (hawkish +) |
+| `stance_counts`, `stance_balance`, `stance_balance_sections` | Stance labels; the balance in [−1, 1] (hawkish +) as the **mean of the per-kind means**, so statement, press conference and minutes count equally; and the section-weighted mean, which the press conference's many sections dominate |
 | `stance_balance_by_kind`, `statement_presser_gap` | The balance per document kind, and press conference minus statement: did the Chair sound more hawkish or more dovish than the Committee's statement? |
 | `focus_counts`, `guidance_counts`, `guidance_certainty_mean` | Main concern, the signalled path and how firmly it is signalled |
 | `previous_as_of`, `stance_change` | Change against the latest earlier macro snapshot computed the same way |

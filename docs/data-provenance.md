@@ -131,6 +131,11 @@ by `news-reclean`, which writes a new run from the stored text and Finnhub items
 retires the old runs. Whether a clean article is really about the stock is not the
 cleaner's job: the relevance agent labels roundups and peer stories.
 
+**Vendor index for attention.** `news --index-only` re-queries Finnhub for each window and
+stores only each item's ID and time (`news/vendor_index/`), no text and no page fetches.
+Snapshots then count the vendor's full list (`news_available_count`) instead of the capped
+sample of 15 per window that was collected for reading.
+
 **Summary-only articles: kept, not re-ingested.** In the first corpus (2026-11-28), 131 of
 299 articles (44%) could only be stored as headline + Finnhub summary:
 
@@ -142,8 +147,9 @@ cleaner's job: the relevance agent labels roundups and peer stories.
 | CNBC, Chartmill, Finnhub | 13 | Similar |
 
 Re-running the collector wouldn't change this: it skips articles already collected, and the
-same pages would fail the same way. For the proof of concept, headline + summary still
-carries the event, the direction and often the numbers. Every such document is marked
+same pages would fail the same way. Headline + summary still carries the event and often
+the numbers, so these documents are kept for **event detection and relevance only**; they
+are never scored for tone or framing (ADR 0020). Every such document is marked
 `text_kind: "summary"`, so results can be reported with and without them, and the 44% rate
 is itself a finding about free news data. If more full text is wanted later, the realistic
 gain is the 43 Yahoo pages (a browser-based fetch and a retry mode for just those

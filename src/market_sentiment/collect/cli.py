@@ -85,6 +85,9 @@ def main(argv: list[str] | None = None) -> None:
     n.add_argument("--windows", type=Path, required=True)
     n.add_argument("--tickers", nargs="+", help="Only these tickers (default: all in windows)")
     n.add_argument("--per-window", type=int, default=15)
+    n.add_argument("--index-only", action="store_true",
+                   help="Record the vendor's full item list (IDs and times) per window, "
+                        "for attention counts; fetches no articles")
     n.add_argument("--live", action="store_true",
                    help="Mark as live (observed_at = fetch time) instead of replay")
 
@@ -155,9 +158,13 @@ def main(argv: list[str] | None = None) -> None:
                 raise SystemExit(2)
             api = edgar.Http(WEB_AGENT, require_contact=False, min_interval=1.1,
                              headers={"X-Finnhub-Token": key})
-            counts = news.collect(_windows(args.windows, args.tickers), open_archive(args.archive),
-                                  api, _web(), per_window=args.per_window,
-                                  replay=not args.live, log=log)
+            if args.index_only:
+                counts = news.index(_windows(args.windows, args.tickers),
+                                    open_archive(args.archive), api, log=log)
+            else:
+                counts = news.collect(_windows(args.windows, args.tickers),
+                                      open_archive(args.archive), api, _web(),
+                                      per_window=args.per_window, replay=not args.live, log=log)
         elif args.source == "transcripts":
             archive = open_archive(args.archive)
             if args.from_inbox:

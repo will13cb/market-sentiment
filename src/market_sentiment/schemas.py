@@ -121,6 +121,9 @@ FEATURE_MODELS: dict[str, type[_Strict]] = {
 # Filings have no crowd emotion to measure; news gets it as "tone of coverage".
 SOURCE_FEATURES: dict[str, tuple[str, ...]] = {
     "news": ("event", "fact", "crowd", "relevance", "integrity"),
+    # Headline + summary only: enough to detect the event and judge relevance, not to
+    # measure narrative (rules.NARRATIVE_TEXT_KINDS).
+    "news_summary": ("event", "relevance"),
     "filing": ("event", "fact", "relevance"),
     "social": ("event", "fact", "crowd", "relevance", "integrity"),
     "transcript_prepared": ("event", "fact", "relevance", "management"),
@@ -170,7 +173,7 @@ class Measurement(_Strict):
     model: str
     prompt_version: str
     event: EventFeatures
-    fact: FactFeatures
+    fact: FactFeatures | None  # None for summary-only news (news_summary route)
     crowd: CrowdFeatures | None
     integrity: IntegrityFeatures | None
     relevance: RelevanceFeatures
@@ -205,7 +208,7 @@ class MacroMeasurement(_Strict):
 class MacroSnapshot(_Strict):
     """The Fed at a cutoff: what its own texts in the window say. Not mapped to stocks."""
 
-    schema_version: Literal["macro-1"] = "macro-1"
+    schema_version: Literal["macro-2"] = "macro-2"
     symbol: str
     as_of: datetime
     window_hours: int
@@ -213,7 +216,9 @@ class MacroSnapshot(_Strict):
     document_count: int
     meetings: list[str]
     stance_counts: dict[str, int]
+    # Mean of the per-kind means, so statement, press conference and minutes count equally.
     stance_balance: float | None
+    stance_balance_sections: float | None  # every section counted once (Chair-heavy)
     stance_balance_by_kind: dict[str, float]
     statement_presser_gap: float | None
     focus_counts: dict[str, int]
@@ -287,7 +292,8 @@ class Story(_Strict):
     event_ids: list[str]
     event_type: EventType
     source_types: list[str]
-    tone_mean: float
+    # Mean tone of the members that may score tone (rules.scores_tone); None if none can.
+    tone_mean: float | None
 
 
 class Coverage(_Strict):
@@ -305,21 +311,26 @@ class Coverage(_Strict):
 
 
 class AgentSnapshot(_Strict):
-    schema_version: Literal["agents-4"] = "agents-4"
+    schema_version: Literal["agents-5"] = "agents-5"
     symbol: str
     as_of: datetime
     window_hours: int
     model: str
     document_count: int
     mention_only_count: int
+    summary_document_count: int
+    later_edit_flagged_count: int
+    news_available_count: int | None
     peer_count: int
     roundup_count: int
     off_target_news_share: float | None
     flagged_count: int
     promotion_flagged_count: int
     story_count: int
-    tone_mean: float | None
+    tone_mean: float | None  # mean of story tones: each story once
     tone_std: float | None
+    tone_mean_documents: float | None  # mean over tone-scoring documents (weighted by count)
+    source_tone: dict[str, float]  # news, filing, call_prepared, call_qa, social
     event_type_counts: dict[str, int]
     event_type_tone: dict[str, float]
     claim_status_shares: dict[str, float]
@@ -341,6 +352,8 @@ class AgentSnapshot(_Strict):
     perceived_tone: float | None
     fact_perception_gap: float | None
     fact_perception_divergent: bool | None
+    news_fact_framing_gap: float | None  # news: framing tone minus confirmed-fact tone
+    call_prepared_qa_gap: float | None  # earnings call: Q&A tone minus prepared tone
     previous_as_of: datetime | None
     tone_change: float | None
     document_count_change: int | None

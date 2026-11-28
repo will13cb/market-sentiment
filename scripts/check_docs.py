@@ -121,7 +121,8 @@ def module_constants(module: str) -> dict[str, object]:
     for node in ast.parse((SRC / module).read_text()).body:
         if isinstance(node, ast.Assign):
             for target in node.targets:
-                if isinstance(target, ast.Name) and target.id.isupper():
+                if (isinstance(target, ast.Name) and target.id.isupper()
+                        and not target.id.startswith("_")):
                     try:
                         constants[target.id] = ast.literal_eval(node.value)
                     except ValueError:

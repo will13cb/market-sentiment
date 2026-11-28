@@ -32,7 +32,8 @@ def _dedupe(lines: list[str], key: str) -> list[str]:
 
 def pull_s3(archive: S3Archive, out: Path) -> dict[str, int]:
     counts = {}
-    for kind, key in (("documents", "document_id"), ("events", "event_id")):
+    for kind, key in (("documents", "document_id"), ("events", "event_id"),
+                      ("vendor_index", "source_id")):
         for source, lines in archive.read_lines(kind).items():
             path = out / "s3" / source / f"{kind}.jsonl"
             path.parent.mkdir(parents=True, exist_ok=True)

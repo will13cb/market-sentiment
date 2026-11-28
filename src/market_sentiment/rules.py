@@ -7,7 +7,7 @@ snapshots computed under different rules are not comparable.
 
 import re
 
-RULES_VERSION = "rules-5"
+RULES_VERSION = "rules-6"
 
 # Tone of one measurement = direction sign x magnitude weight, in [-1, 1].
 DIRECTION_SIGN = {"positive": 1.0, "negative": -1.0, "mixed": 0.0, "neutral": 0.0}
@@ -77,6 +77,22 @@ SKEPTICISM_SCORE = {"low": 0.0, "medium": 0.5, "high": 1.0}
 STANCE_SIGN = {"hawkish": 1.0, "dovish": -1.0, "neutral": 0.0, "mixed": 0.0}
 CERTAINTY_SCORE = {"low": 1 / 3, "medium": 2 / 3, "high": 1.0}
 FED_SYMBOL = "FED"
+
+# Narrative is not read from summaries. A headline + vendor summary is enough to detect an
+# event and judge relevance, not to measure tone or framing: such documents go to the
+# news_summary route (event and relevance only) and are left out of every tone feature.
+NARRATIVE_TEXT_KINDS = {"full"}
+# Flags that keep a document out of tone (it still counts for events and relevance).
+TONE_EXCLUDING_FLAGS = {"possible_later_edit"}
+
+# Earnings calls are spoken live: prepared remarks are public at the call's start, the Q&A
+# about this many minutes later (replay transcripts are stamped at the call start).
+QA_OFFSET_MINUTES = 30
+
+# A re-fetched page may have been edited after publication. A date written next to an
+# "updated"/"correction" marker that falls after the publication day flags the document.
+# This is a partial guard: an undated edit ("shares fell 6% after ...") can't be seen.
+LATER_EDIT_MARKERS = r"(?:updated|update|corrected|correction|editor's note|edited)"
 DIVERGENCE_THRESHOLD = 0.5  # |perceived - factual| at or above this is flagged
 
 # Story grouping: the grouping agent sorts each symbol's scored documents into stories.
@@ -120,6 +136,52 @@ def agent_text(text: str, limit: int = AGENT_TEXT_CHARS) -> str:
     return text[:limit]
 
 
+_MONTHS = {m: i for i, m in enumerate(
+    ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)}
+_DATE = re.compile(
+    r"(?P<mon>jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(?P<day>\d{1,2})"
+    r"(?:,?\s+(?P<year>\d{4}))?|(?P<iso>\d{4}-\d{2}-\d{2})", re.I)
+
+
+def later_edit(text: str, published_at) -> bool:
+    """True if an update/correction marker is followed, within 40 characters, by a date
+    after the publication day (a page edited after it was first published)."""
+    from datetime import date
+
+    for marker in re.finditer(LATER_EDIT_MARKERS, text, re.I):
+        found = _DATE.search(text[marker.end(): marker.end() + 40])
+        if not found:
+            continue
+        if found.group("iso"):
+            day = date.fromisoformat(found.group("iso"))
+        else:
+            year = int(found.group("year") or published_at.year)
+            try:
+                day = date(year, _MONTHS[found.group("mon").lower()[:3]], int(found.group("day")))
+            except ValueError:
+                continue
+        if day > published_at.date():
+            return True
+    return False
+
+
+def scores_tone(measurement) -> bool:
+    """Whether a measurement may count toward tone, perceived tone or any tone feature."""
+    return (measurement.text_kind in NARRATIVE_TEXT_KINDS
+            and not set(measurement.flags) & TONE_EXCLUDING_FLAGS)
+
+
+def available_at(document):
+    """When the document's content was public: max(published_at, observed_at), plus the Q&A
+    offset for earnings-call Q&A sections."""
+    from datetime import timedelta
+
+    base = document.available_at
+    if document.source_type == "transcript" and transcript_section(document) == "qa":
+        return base + timedelta(minutes=QA_OFFSET_MINUTES)
+    return base
+
+
 def stance_score(stance: str, magnitude: str) -> float:
     return STANCE_SIGN[stance] * MAGNITUDE_WEIGHT[magnitude]
 
@@ -137,6 +199,8 @@ def route(document) -> str:
     `transcript_prepared` or `transcript_qa` (prepared when the section is unknown)."""
     if document.source_type == "transcript":
         return "transcript_qa" if transcript_section(document) == "qa" else "transcript_prepared"
+    if document.source_type == "news" and document.text_kind not in NARRATIVE_TEXT_KINDS:
+        return "news_summary"
     return document.source_type
 
 
@@ -157,9 +221,11 @@ def credibility(source_type: str, source: str) -> str:
     return "established_news" if source.lower() in ESTABLISHED_NEWS_SOURCES else "other_news"
 
 
-def flags(text: str, manipulation: str | None = None) -> list[str]:
-    """Flags from the regex patterns and the integrity agent's label, combined."""
+def flags(text: str, manipulation: str | None = None, published_at=None) -> list[str]:
+    """Flags from the regex patterns, the integrity agent's label and the later-edit check."""
     found = set()
+    if published_at is not None and later_edit(text, published_at):
+        found.add("possible_later_edit")
     if any(re.search(p, text.lower()) for p in INJECTION_PATTERNS):
         found.add("prompt_injection")
     if manipulation in MANIPULATION_FLAGS:

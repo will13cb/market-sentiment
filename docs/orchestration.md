@@ -7,8 +7,8 @@ The pipeline is one LangGraph `StateGraph` built in
 documents), one `relate` run per related document pair, and one `read` run per stock. Parallel branches merge through list reducers and are sorted afterwards, so the
 output order is deterministic. Why it is built this way: [design.md](design.md).
 
-Six subgraphs: `news`, `filing`, `social`, `transcript_prepared`, `transcript_qa` and
-`fed`. A document goes to one of them by `rules.route`. The `fed` subgraph is the macro
+Seven subgraphs: `news`, `news_summary` (headline + summary only: `event` and
+`relevance`), `filing`, `social`, `transcript_prepared`, `transcript_qa` and `fed`. A document goes to one of them by `rules.route`. The `fed` subgraph is the macro
 branch: it measures Fed text as symbol `FED`, waits at `plan_grouping` like the others,
 skips stories and relations, and feeds only the macro snapshot built in `build_snapshots`
 ([ADR 0018](decisions/0018-fed-and-transcript-subgraphs.md)).
@@ -28,6 +28,7 @@ graph TD;
     prepare -.-> news_start
     prepare -.-> filing_start
     prepare -.-> social_start
+    prepare -.-> ns_start
     prepare -.-> tp_start
     prepare -.-> tq_start
     prepare -.-> fed_start
@@ -44,6 +45,10 @@ graph TD;
         social_start([start]) --> social_event[event] & social_fact[fact] & social_crowd[crowd] & social_relevance[relevance] & social_integrity[integrity]
         social_event & social_fact & social_crowd & social_relevance & social_integrity --> social_validate[validate]
     end
+    subgraph news_summary
+        ns_start([start]) --> ns_event[event] & ns_relevance[relevance]
+        ns_event & ns_relevance --> ns_validate[validate]
+    end
     subgraph transcript_prepared
         tp_start([start]) --> tp_event[event] & tp_fact[fact] & tp_relevance[relevance] & tp_management[management]
         tp_event & tp_fact & tp_relevance & tp_management --> tp_validate[validate]
@@ -59,6 +64,7 @@ graph TD;
     news_validate --> plan_grouping
     filing_validate --> plan_grouping
     social_validate --> plan_grouping
+    ns_validate --> plan_grouping
     tp_validate --> plan_grouping
     tq_validate --> plan_grouping
     fed_validate --> plan_grouping
@@ -79,7 +85,7 @@ graph TD;
 | Node | Kind | Reads | Writes | Quarantined when |
 | --- | --- | --- | --- | --- |
 | `prepare` | code | `documents`, `events`, `as_of`, `window_hours`, `symbols` | `eligible`, `known_events`, normalised `symbols` | `as_of` has no timezone, the window isn't positive, there are no symbols, a document is invalid, or one ID has conflicting content |
-| `news`, `filing`, `social`, `transcript_prepared`, `transcript_qa` | subgraph | one `document` and one `symbol` | `measurements` (one record) | a specialist gives no valid answer after 3 attempts, or a quote fails the check |
+| `news`, `news_summary`, `filing`, `social`, `transcript_prepared`, `transcript_qa` | subgraph | one `document` and one `symbol` | `measurements` (one record) | a specialist gives no valid answer after 3 attempts, or a quote fails the check |
 | `fed` | subgraph (macro branch) | one Fed `document`, symbol `FED` | `macro_measurements` (one record) | as above |
 | `event`, `fact`, `crowd`, `relevance`, `integrity`, `management`, `qa_pressure`, `policy_stance`, `policy_focus`, `policy_guidance` | LLM, inside the subgraphs | the document and symbol | that feature's labels and a quote | (retries inside the model layer) |
 | `validate` | code, inside the subgraphs | all specialist outputs | a `Measurement` with `tone`, `credibility`, `flags`, `section`; in `fed`, a `MacroMeasurement` with `kind` and `stance_score` | a missing output or a failed quote check |

@@ -27,7 +27,7 @@ For stocks:
 | `source_type` | `news`, `filing`, `social`, `transcript` or `fed` | Required. The pipeline routes each document to the subgraph for its source type. |
 | `collection` | `live` (default) or `replay` | `replay` marks text fetched later for a past window: `observed_at` is then set equal to `published_at` because no real first-seen time exists. Snapshots report the share (`replay_share`). |
 | `section` | Transcripts only: `prepared` or `qa` | Routes the section to the prepared-remarks or Q&A subgraph. When absent, the ID suffix (`:prepared-1`, `:qa-2`) is used. |
-| `text_kind` | `full` (default) or `summary` | `summary` when the article page couldn't be read and only headline plus vendor summary were stored. |
+| `text_kind` | `full` (default) or `summary`; summaries are used for event detection and relevance only, never for tone ([ADR 0020](decisions/0020-feature-definitions-summary-rule-timing.md)) | `summary` when the article page couldn't be read and only headline plus vendor summary were stored. |
 | `engagement` | Optional count for social posts | Upvotes or the platform's equivalent, as observed at `observed_at`. Used for attention features, never scored. |
 
 The pipeline uses `available_at = max(published_at, observed_at)` and scores only

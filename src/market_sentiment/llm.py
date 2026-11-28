@@ -552,7 +552,7 @@ class StubAgentModel:
     def read(self, symbol, payload, story_ids, sample=0):
         tone = payload["snapshot"]["tone_mean"] or 0.0
         direction = "bullish" if tone > 0.15 else "bearish" if tone < -0.15 else "neutral"
-        ranked = sorted(payload["stories"], key=lambda s: (-abs(s["tone_mean"]), s["story_id"]))
+        ranked = sorted(payload["stories"], key=lambda s: (-abs(s["tone_mean"] or 0), s["story_id"]))
         return Reading(
             direction=direction,
             confidence="medium" if payload["coverage"]["sufficient"] else "low",

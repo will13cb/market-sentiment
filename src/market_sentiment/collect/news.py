@@ -112,6 +112,34 @@ def news_document(item, ticker, text, kind, published, fetched_at, replay) -> Do
     )
 
 
+def index(windows: dict[str, list[tuple[datetime, datetime]]], archive, api, *,
+          now: Callable[[], datetime] = lambda: datetime.now(UTC),
+          log: Callable[[str], None] = print) -> dict[str, int]:
+    """Record every vendor item per ticker and window (ID and time only, no text), so
+    attention can be measured on the vendor's full list rather than the capped sample.
+    Written as the `index` kind of the news source; one row per (ticker, item)."""
+    import json
+
+    rows = []
+    for ticker, ranges in sorted(windows.items()):
+        for start, end in ranges:
+            url = (f"{FINNHUB}?symbol={ticker}&from={start.date().isoformat()}"
+                   f"&to={end.date().isoformat()}")
+            items = json.loads(api.get(url))
+            seen_ids = set()
+            for item in items:
+                related = {r.strip().upper() for r in str(item.get("related", "")).split(",")}
+                if ticker not in related or item.get("id") in seen_ids or not item.get("datetime"):
+                    continue
+                seen_ids.add(item.get("id"))
+                rows.append({"symbol": ticker, "source_id": f"finnhub:{item['id']}",
+                             "published_at": datetime.fromtimestamp(int(item["datetime"]),
+                                                                    UTC).isoformat()})
+            log(f"{ticker} {start.date()}..{end.date()}: {len(seen_ids)} vendor items")
+    archive.write_index("news", rows, now())
+    return {"items": len(rows)}
+
+
 def reclean(archive, *, now: Callable[[], datetime] = lambda: datetime.now(UTC),
             log: Callable[[str], None] = print) -> dict[str, int]:
     """Apply the current cleaner to the stored news, without fetching anything again.

@@ -65,6 +65,11 @@ class LocalArchive:
         self._append(self.root / "events" / f"{day}.jsonl", lines["events"])
         self._append(self._seen_path(source), batch.ids)
 
+    def write_index(self, source: str, rows: list[dict], fetched_at: datetime) -> None:
+        day = fetched_at.astimezone(UTC).strftime("%Y-%m-%d")
+        self._append(self.root / "vendor_index" / f"{source}-{day}.jsonl",
+                     [json.dumps(r, sort_keys=True) for r in rows])
+
 
 class S3Archive:
     def __init__(self, bucket: str, client=None, run_id: str | None = None):
@@ -137,6 +142,14 @@ class S3Archive:
                 Body="\n".join(rows).encode() + b"\n",
                 IfNoneMatch="*",  # never overwrite: S3 rejects the write if the key exists
             )
+
+    def write_index(self, source: str, rows: list[dict], fetched_at: datetime) -> None:
+        """Vendor item index (IDs and times only) as one immutable object per run."""
+        if rows:
+            self.client.put_object(
+                Bucket=self.bucket, Key=f"{source}/vendor_index/{self.run_id}.jsonl",
+                Body="".join(json.dumps(r, sort_keys=True) + "\n" for r in rows).encode(),
+                IfNoneMatch="*")
 
     def read_lines(self, kind: str) -> dict[str, list[str]]:
         """All lines of one kind ("documents" or "events"), grouped by source."""
