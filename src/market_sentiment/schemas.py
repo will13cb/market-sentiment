@@ -113,6 +113,8 @@ class Measurement(_Strict):
     text_sha256: str
     event_ids: list[str]
     engagement: int | None
+    collection: Literal["live", "replay"] = "live"
+    text_kind: Literal["full", "summary"] = "full"
     flags: list[str]
     model: str
     prompt_version: str
@@ -237,6 +239,7 @@ class AgentSnapshot(_Strict):
     attention_change: int | None
     new_event_types: list[str] | None
     quarantined_count: int
+    replay_share: float | None
     label_agreement_mean: float | None
     low_agreement_share: float | None
     coverage: Coverage

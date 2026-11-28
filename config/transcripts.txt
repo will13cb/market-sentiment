@@ -1,0 +1,6 @@
+# Earnings-call transcripts to fetch once (market-sentiment-collect transcripts --list).
+# One per line: TICKER URL [YYYY-MM-DD]   (the date is used when the page has no call time)
+# If fetching fails, paste the text into files named TICKER_YYYY-MM-DD.txt in a folder
+# outside the repository and run: market-sentiment-collect transcripts --from-dir <folder>
+# Example:
+# AAPL https://www.fool.com/earnings/call-transcripts/... 2026-10-30

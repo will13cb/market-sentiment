@@ -105,7 +105,7 @@ def build_source_subgraph(source_type: str, model: SampledModel, strict: bool = 
             if output is None and not any(f == feature for f, _ in errors):
                 errors.append((feature, "missing output"))
             elif output is not None and output.quote is not None and not quote_in_text(
-                output.quote, document.text
+                output.quote, rules.agent_text(document.text)
             ):
                 errors.append((feature, "quote not found in the text"))
         if errors:
@@ -133,6 +133,8 @@ def build_source_subgraph(source_type: str, model: SampledModel, strict: bool = 
                     text_sha256=_sha256(document.text),
                     event_ids=document.event_ids,
                     engagement=document.engagement,
+                    collection=document.collection,
+                    text_kind=document.text_kind,
                     flags=rules.flags(
                         document.text,
                         outputs["integrity"].manipulation if outputs.get("integrity") else None,
@@ -196,6 +198,7 @@ def build_graph(base_model: AgentModel, samples: int = 1, strict: bool = False):
         sends = [
             Send(document.source_type, {"document": document, "symbol": symbol})
             for document in state["eligible"]
+            if document.source_type in SOURCE_FEATURES  # no subgraph yet: not measured
             for symbol in sorted(set(document.symbols) & set(state["symbols"]))
         ]
         return sends or ["plan_grouping"]

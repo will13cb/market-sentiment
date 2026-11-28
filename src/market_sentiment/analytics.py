@@ -349,6 +349,7 @@ def snapshot(
         if previous
         else None,
         quarantined_count=0,  # set by the graph's finalize step, which sees every stage
+        replay_share=_share(mine, lambda m: m.collection == "replay"),
         label_agreement_mean=_r(mean(v for m in mine for v in m.agreement.values()))
         if any(m.agreement for m in mine)
         else None,

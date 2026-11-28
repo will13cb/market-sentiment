@@ -191,3 +191,14 @@ def test_samples_and_temperature_have_their_own_cache_entries(store):
     cold = model(store, [json.dumps(GOOD_EVENT)], temperature=0.0)
     cold.extract("event", d, "AAPL")  # same prompt, new temperature: not cached
     assert cold.client.calls[0]["inferenceConfig"]["temperature"] == 0.0
+
+
+def test_quotes_must_come_from_the_excerpt_agents_read(store):
+    long_text = "Apple reported strong revenue growth. " + "filler " * 1200 + "Hidden late claim."
+    d = Document.model_validate(doc(document_id="long", text=long_text))
+    late = json.dumps(GOOD_EVENT | {"quote": "Hidden late claim."})
+    m = model(store, [late] * 3)
+    with pytest.raises(ValueError, match="no valid answer"):
+        m.extract("event", d, "AAPL")
+    prompt = m.client.calls[0]["messages"][0]["content"][0]["text"]
+    assert "Hidden late claim" not in prompt

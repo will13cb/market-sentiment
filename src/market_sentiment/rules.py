@@ -53,6 +53,12 @@ ESTABLISHED_NEWS_SOURCES = {
 # samples counts as low agreement (with 3 samples: no two samples agreed).
 LOW_AGREEMENT = 2 / 3
 
+# Agents read at most this many characters of a document (full text is stored); quotes
+# are checked against the same excerpt. Collectors split long documents into sections.
+AGENT_TEXT_CHARS = 6000
+# The grouping agent sees many documents at once, so it reads a shorter excerpt of each.
+GROUP_TEXT_CHARS = 1500
+
 # Crowd intensity on a 0-1 scale.
 INTENSITY_SCORE = {"low": 1 / 3, "medium": 2 / 3, "high": 1.0}
 
@@ -99,8 +105,13 @@ def tone(direction: str, magnitude: str) -> float:
     return DIRECTION_SIGN[direction] * MAGNITUDE_WEIGHT[magnitude]
 
 
+def agent_text(text: str, limit: int = AGENT_TEXT_CHARS) -> str:
+    """The excerpt of a document that agents read."""
+    return text[:limit]
+
+
 def credibility(source_type: str, source: str) -> str:
-    if source_type == "filing":
+    if source_type in {"filing", "fed"}:
         return "official"
     if source_type == "social":
         return "social"

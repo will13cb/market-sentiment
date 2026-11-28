@@ -302,3 +302,14 @@ def test_spam_flag_is_counted_but_still_scored():
     snap = snapshot("AAPL", T0 + timedelta(hours=1), 24, "m", ms, grouped(ms, [["a"]]), [], [])
     assert snap.document_count == 1 and snap.promotion_flagged_count == 1
     assert snap.flagged_count == 1
+
+
+def test_replay_share_is_reported():
+    docs = load("documents.jsonl")
+    for d in docs:
+        if d["symbols"] == ["AAPL"]:
+            d["collection"] = "replay"
+    aapl = next(s for s in run(documents=docs)["results"] if s.symbol == "AAPL")
+    assert aapl.replay_share == 1.0
+    msft = next(s for s in run()["results"] if s.symbol == "MSFT")
+    assert msft.replay_share == 0.0

@@ -55,7 +55,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--store", type=Path, default=Path("data/store.sqlite"))
     parser.add_argument("--model", default=DEFAULT_MODEL, help="Bedrock model ID")
     parser.add_argument("--region", default="us-east-1", help="Bedrock region")
-    parser.add_argument("--budget-usd", type=float, default=10.0, help="Total spend cap")
+    parser.add_argument("--budget-usd", type=float, default=25.0, help="Total spend cap")
     parser.add_argument("--price-in", type=float, help="USD per 1M input tokens (unknown models)")
     parser.add_argument("--price-out", type=float, help="USD per 1M output tokens")
     parser.add_argument("--max-concurrency", type=int, default=8)

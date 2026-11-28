@@ -22,6 +22,13 @@ Validated only on **20 synthetic documents**. All live runs and probes so far co
 - **1.3 hand labels:** the guide and sampler are ready in `eval/`, waiting for archived
   filings and your labelling.
 - **The error policy (3.2) is decided:** quarantine ([ADR 0014](decisions/0014-quarantine-policy.md)).
+- **Proof-of-concept corpus: collectors built** ([data-provenance.md](data-provenance.md),
+  [ADR 0016](decisions/0016-replay-data-and-storage-split.md)). The goal of this stage is
+  to show the agent system on real multi-source text, not to find alpha. Windows (2 earnings
+  seasons × 10 stocks, 4 FOMC meetings), EDGAR backfill, Fed, Finnhub news with full text,
+  transcripts and Reddit, each ingested on its own; licensed text in the private S3 bucket.
+  **Next:** fed and transcript subgraphs (their documents are stored but not yet scored),
+  then the EDMP connection, then a scored demo run and a write-up (`docs/poc-report.md`).
 
 What the live runs showed matters more than what got built:
 
@@ -85,7 +92,7 @@ Cost: a few dollars at k=3 on 150 documents across three models.
 **Cost estimate**, from the live runs at about $0.0015 per measurement: a stock with about 15
 documents a day costs about $0.025 per day with one sample, or about $0.075 with three.
 For 20 stocks over 250 trading days that is about **$125 per year with one sample, about
-$375 with three**. That's far beyond the current $10 cap, so the budget is your call.
+$375 with three**. That's far beyond the current $25 cap, so the budget is your call.
 
 ### Phase 4: EDMP integration (after the feature set settles, M)
 

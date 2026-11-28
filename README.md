@@ -65,7 +65,7 @@ valid answer is quarantined and the run continues
 
 The two-day synthetic run costs about $0.10 with 3 samples (about $0.03 with 1), and a rerun
 is free from the cache. Spend
-across all runs against one store is capped by `--budget-usd` (default $10). Any other
+across all runs against one store is capped by `--budget-usd` (default $25). Any other
 Bedrock model works with `--model`; give `--price-in` and `--price-out` if it isn't in the
 built-in price table. Claude Haiku 4.5
 (`us.anthropic.claude-haiku-4-5-20251001-v1:0`) is the quality reference.
@@ -100,9 +100,12 @@ One JSON object per line in `--input`:
 {"document_id":"feed:123","text":"Apple beat revenue estimates...","source":"reuters","source_type":"news","published_at":"2026-11-09T20:40:00Z","observed_at":"2026-11-09T20:41:00Z","symbols":["AAPL"],"event_ids":["earnings:AAPL:2026Q4"],"url":"https://example.com/story"}
 ```
 
-`document_id`, `text`, `source`, `source_type` (`news`, `filing` or `social`),
-`published_at`, `observed_at` and nonempty `symbols` are required. `event_ids`, `url` and
-`engagement` (social posts only: upvotes or the platform's equivalent) are optional.
+`document_id`, `text`, `source`, `source_type` (`news`, `filing`, `social`, `transcript`
+or `fed`), `published_at`, `observed_at` and nonempty `symbols` are required. `event_ids`,
+`url` and `engagement` (social posts only: upvotes or the platform's equivalent) are
+optional, as are `collection` (`live`, the default, or `replay` for documents fetched later
+for past windows) and `text_kind` (`full`, the default, or `summary` when only a headline
+and summary could be stored).
 Timestamps must include a timezone. Unknown fields fail validation. Use source-qualified
 IDs. One ID with conflicting content stops the run.
 
@@ -127,30 +130,64 @@ Per cutoff, `--out-dir/<YYYYMMDDTHHMMSSZ>/` contains six files:
   [design.md section 7](docs/design.md#7-snapshot-output-agents-3))
 - `quarantine.jsonl`: steps that gave no valid answer after retries, with the error
 
-## Collect real filings (SEC EDGAR)
+## Collect real documents (ingestion only)
 
-`market-sentiment-collect edgar` fetches new 8-K filings for the stocks in
-`config/universe.json` (10 large caps; edit to change) and appends them to an archive in
-the input contract, with known events for coverage. It makes no LLM calls and costs
-nothing. SEC requires a User-Agent naming you and a contact email:
+`market-sentiment-collect <source>` fetches and archives documents in the input contract.
+Collectors make **no LLM calls and never run the scoring pipeline**, so any source (news,
+for example) can be ingested on its own and scored later. Where every source comes from,
+where it is stored and how its timestamps are set: **[docs/data-provenance.md](docs/data-provenance.md)**.
+
+| Command | Source | Default `--archive` |
+| --- | --- | --- |
+| `windows` | earnings windows (EDGAR) and FOMC dates (Fed calendar) → `windows.json` | `archive` |
+| `edgar` | SEC 8-K + EX-99 (live, or `--windows` backfill as replay) | `archive` |
+| `fed` | FOMC statements, press-conference transcripts, minutes | `archive` |
+| `news` | Finnhub company news, full article text | `s3://$ARCHIVE_BUCKET` |
+| `transcripts` | earnings-call transcripts from `--list` or `--from-dir` | `s3://$ARCHIVE_BUCKET` |
+| `forum` | Reddit posts via Arctic Shift (optional) | `s3://$ARCHIVE_BUCKET` |
 
 ```bash
-SEC_USER_AGENT="market-sentiment research you@example.com" \
-  market-sentiment-collect edgar --universe config/universe.json --archive-dir archive --lookback-days 7
+pip install -e '.[collect]'
+SEC_USER_AGENT="market-sentiment research you@example.com" market-sentiment-collect windows --seasons 2 --meetings 4
+market-sentiment-collect fed --meetings 4
+FINNHUB_API_KEY=... market-sentiment-collect news --windows archive/windows.json --tickers AAPL MSFT --per-window 15
 ```
 
-| Option | Default | Meaning |
-| --- | --- | --- |
-| `--universe` | `config/universe.json` | Stocks to collect, with their SEC CIKs |
-| `--archive-dir` | `archive` | Archive root; files are only ever appended to |
-| `--lookback-days` | `7` | How far back to look for filings not yet collected |
+| Option | Commands | Default | Meaning |
+| --- | --- | --- | --- |
+| `--archive` | all | see above | A directory or `s3://bucket`. Licensed sources refuse paths inside the repository except `data/`. |
+| `--universe` | windows, edgar | `config/universe.json` | Stocks, with their SEC CIKs |
+| `--seasons` | windows | `2` | Earnings seasons per stock |
+| `--meetings` | windows, fed | `4` | Most recent past FOMC meetings |
+| `--archive-dir` | edgar | | Older name for `--archive`, still accepted |
+| `--lookback-days` | edgar | `7` | Live mode: how far back to look for filings not yet collected |
+| `--windows` | edgar, news, forum | | `windows.json` to collect for (replay) |
+| `--tickers` | news, forum | all | Only these tickers |
+| `--per-window` | news, forum | `15` / `10` | Items kept per ticker window |
+| `--live` | news | off | Mark as live (`observed_at` = fetch time) instead of replay |
+| `--list` | transcripts | | Lines `TICKER URL [YYYY-MM-DD]`, e.g. `config/transcripts.txt` |
+| `--from-dir` | transcripts | | Pasted files `TICKER_YYYY-MM-DD.txt` or `.html` |
 
-`published_at` is EDGAR's "Accepted" time; `observed_at` is when the collector fetched the
-filing. The GitHub Actions workflow `collect-edgar` runs it every 2 hours on weekdays and
-commits to the `archive` branch. Set the repository variable `SEC_USER_AGENT` (Settings →
-Secrets and variables → Actions → Variables) for it to run. Score archived days with
-`--input archive/documents/*.jsonl --events archive/events/*.jsonl`. Details:
-[design.md section 9](docs/design.md#9-real-data-collection-edgar).
+Environment: `SEC_USER_AGENT` (EDGAR and windows), `FINNHUB_API_KEY` (news), and for S3
+`ARCHIVE_BUCKET` (default `amzn-s3-ns-bucket7`), `ARCHIVE_AWS_ACCESS_KEY_ID`,
+`ARCHIVE_AWS_SECRET_ACCESS_KEY`, `ARCHIVE_REGION` (default `us-east-1`).
+
+GitHub Actions: `collect-edgar` collects live filings every 2 hours on weekdays and commits
+to the `archive` branch. `collect` runs **one chosen collector per dispatch** (Actions →
+collect → Run workflow). Public sources are committed to the `archive` branch; licensed ones
+go to S3.
+
+Bring everything here for scoring:
+
+```bash
+market-sentiment-archive pull --out data/archive
+market-sentiment --input data/archive/*/*/documents*.jsonl --events data/archive/*/*/events*.jsonl ...
+```
+
+`pull` also takes `--bucket` (empty skips S3) and `--git-branch` (empty skips the `archive`
+branch). Documents fetched now for past windows are `collection: "replay"` with
+`observed_at = published_at`; see [ADR 0016](docs/decisions/0016-replay-data-and-storage-split.md).
+Details of the EDGAR collector: [design.md section 9](docs/design.md#9-real-data-collection).
 
 ## Evaluate against hand labels
 

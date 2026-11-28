@@ -130,6 +130,8 @@ text hash, availability time, `engagement` and the model and prompt versions.
 | `FACTUAL_CLAIMS`, `FACTUAL_SOURCE_TYPES` | `confirmed_fact` from news or filings; filings always | Fact side of the fact-vs-perception gap. Social posts are never factual. |
 | `DIVERGENCE_THRESHOLD` | 0.5 | Flags the gap as divergent |
 | `LOW_AGREEMENT` | 2/3 | A label whose majority is shared by fewer of the repeated samples counts as low agreement (`low_agreement_share`) |
+| `AGENT_TEXT_CHARS` | 6,000 | Agents read the first this-many characters of a document, and quotes are checked against that excerpt. Full text is stored; collectors split long texts (transcripts, minutes) into sections this size. |
+| `GROUP_TEXT_CHARS` | 1,500 | Characters of each document the grouping agent sees |
 | `GROUP_MAX_DOCUMENTS` | 25 | Cost guard only: above this many documents per stock, documents are split into blocks sharing a distinctive token before grouping |
 | `EXPECTED_SOURCES` | per event type, e.g. earnings: filing, news, social | Source breadth |
 | `SUFFICIENCY` | ≥ 3 documents; known-event coverage, story coverage and breadth ≥ 0.5 | The sufficiency flag. **Uncalibrated assumptions**, chosen in advance, not fitted. |
@@ -186,6 +188,7 @@ One snapshot per requested symbol and cutoff, in `snapshots.jsonl`:
 | `factual_tone`, `perceived_tone`, `fact_perception_gap`, `fact_perception_divergent` | Fact vs perception: factual = filings and confirmed facts from news; perceived = everything else |
 | `previous_as_of`, `tone_change`, `document_count_change`, `attention_change`, `new_event_types` | Change against the latest earlier snapshot computed the same way. Empty when there is none. |
 | `coverage` | The coverage measures above: `known_events_in_window`, `known_event_coverage`, `observed_stories`, `estimated_total_stories`, `estimated_total_low`, `estimated_total_high`, `story_coverage_estimate`, `source_breadth`, `sufficient`, `insufficient_reasons`, `rules_version` |
+| `replay_share` | Share of this stock's measurements from `replay` documents (fetched later for a past window, `observed_at = published_at`). Above 0, the snapshot demonstrates the system but is not backtest evidence ([ADR 0016](decisions/0016-replay-data-and-storage-split.md)). |
 | `quarantined_count` | Steps for this stock quarantined in the run (documents not measured, failed groupings, relations or readings), listed in `quarantine.jsonl` |
 | `label_agreement_mean`, `low_agreement_share` | Mean share of repeated samples agreeing with each majority label, and the share of measurements with any label below `LOW_AGREEMENT` |
 | `reading_order_check` | `stable`, `order_effect`, `noise` or `undetermined` for the reading (see section 8) |
@@ -220,13 +223,13 @@ snapshot can be traced to its documents and quotes.
   `--strict` stops at the first failure instead. A budget stop always stops the run.
 - **Calls per run:** (3–5 specialists per document and symbol, 2 per stock for grouping, 2
   per related document pair, 2 per stock reading) × `--samples`.
-- **Budget:** `--budget-usd` (default $10) caps total spend recorded in the store. Before
+- **Budget:** `--budget-usd` (default $25) caps total spend recorded in the store. Before
   each call, a worst-case estimate is reserved, so parallel calls can't overshoot.
 - **Store:** `data/store.sqlite` holds the cache (keyed by model, prompt, attempt, sample,
   temperature and prompt version), the spend ledger and snapshot history. It is git-ignored.
 
 **Live runs** (2026-11-28, synthetic set, two days, 14 + 7 measurements). Total spend
-across every run and probe so far: **$0.23** of the $10 cap. A full two-day run costs about
+across every run and probe so far: **$0.23** of the cap ($10 then, $25 now). A full two-day run costs about
 $0.03 with one sample and $0.10 with three; an identical rerun costs $0.00 from the cache.
 
 | Run | What changed | Findings |
@@ -240,7 +243,7 @@ $0.03 with one sample and $0.10 with three; an identical rerun costs $0.00 from 
 What this means: label consistency is now measured, not assumed. Correctness still isn't:
 that needs the hand-labelled set (`eval/`), which is the next step.
 
-## 9. Real data collection (EDGAR)
+## 9. Real data collection
 
 [ADR 0015](decisions/0015-edgar-collector-and-archive.md). `market-sentiment-collect edgar`
 fetches new 8-K filings for the stocks in `config/universe.json` and appends them to an
@@ -261,6 +264,26 @@ archive. It is standard library only, with no LLM calls and no cost.
   to the `archive` branch.
 - **SEC rules:** at most 10 requests per second, and a `SEC_USER_AGENT` naming the requester
   and a contact email (a repository variable, never committed).
+
+**The proof-of-concept corpus** ([ADR 0016](decisions/0016-replay-data-and-storage-split.md),
+[data-provenance.md](data-provenance.md)) adds four collectors, each run on its own
+(`market-sentiment-collect windows|fed|news|transcripts|forum`), never inside scoring:
+
+- **Windows:** the last 2 earnings 8-Ks per stock (−2/+5 days) and the last 4 FOMC
+  meetings (−1/+2 days), in `windows.json`; every collector reads the same windows.
+- **Fed:** statement, press-conference PDF and minutes per meeting (symbol `FED`).
+- **News:** Finnhub company news per stock and window, full article text via trafilatura,
+  headline + summary (`text_kind: summary`) when the page can't be read.
+- **Transcripts:** a short list of pages fetched once, or pasted files; split into prepared
+  remarks and Q&A sections.
+- **Forum (optional):** Reddit posts via Arctic Shift.
+- **Storage split:** public-domain text (SEC, Fed) on the `archive` branch; licensed text
+  in the private S3 bucket `amzn-s3-ns-bucket7`, one immutable object per run
+  (`If-None-Match: *`). `market-sentiment-archive pull` brings both into `data/archive/`.
+- **Replay:** text fetched now for past windows is `collection: "replay"`, with
+  `observed_at = published_at`.
+- **Not yet scored:** `fed` and `transcript` documents are stored but skipped by the router
+  until their subgraphs are built (next step in the [roadmap](roadmap.md)).
 
 ## 10. Testing
 

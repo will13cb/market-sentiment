@@ -25,6 +25,7 @@ from .prompts import (
     reading_prompt,
     relation_prompt,
 )
+from .rules import GROUP_TEXT_CHARS, agent_text
 from .schemas import FEATURE_MODELS, Reading, RelationLabel, StoryGrouping
 from .store import Store
 
@@ -145,7 +146,7 @@ class BedrockAgentModel:
         store: Store,
         model_id: str = DEFAULT_MODEL,
         *,
-        budget_usd: float = 10.0,
+        budget_usd: float = 25.0,
         region: str | None = None,
         prices: tuple[float, float] | None = None,
         max_tokens: int = 2048,
@@ -185,17 +186,22 @@ class BedrockAgentModel:
 
     def extract(self, feature, document, symbol, sample=0):
         prompt = extraction_prompt(
-            document.source_type, feature, symbol, document.source, document.text
+            document.source_type, feature, symbol, document.source, agent_text(document.text)
         )
 
         def check(result):
-            if result.quote is not None and not quote_in_text(result.quote, document.text):
+            if result.quote is not None and not quote_in_text(
+                result.quote, agent_text(document.text)
+            ):
                 raise ValueError(f"quote not found in {document.document_id}")
 
         return self._json(f"extract:{feature}", prompt, FEATURE_MODELS[feature], check, sample)
 
     def group(self, symbol, documents, together, sample=0):
-        prompt = grouping_prompt(symbol, [(d.document_id, d.text) for d in documents], together)
+        prompt = grouping_prompt(
+            symbol, [(d.document_id, agent_text(d.text, GROUP_TEXT_CHARS)) for d in documents],
+            together,
+        )
 
         def check(result):
             check_grouping(result.stories, [d.document_id for d in documents], together)
@@ -203,7 +209,9 @@ class BedrockAgentModel:
         return self._json("group", prompt, StoryGrouping, check, sample)
 
     def relate(self, symbol, earlier, later, later_first, sample=0):
-        prompt = relation_prompt(symbol, earlier.text, later.text, later_first)
+        prompt = relation_prompt(
+            symbol, agent_text(earlier.text), agent_text(later.text), later_first
+        )
         return self._json("relate", prompt, RelationLabel, None, sample)
 
     def read(self, symbol, payload, story_ids, sample=0):

@@ -46,7 +46,7 @@ or for storing and redistributing text.
     time (Eastern) and the document types used to find `EX-99` press-release exhibits.
   - It doesn't use the submissions JSON's `acceptanceDateTime` for timestamps, because its
     timezone labelling is ambiguous; the value is kept in provenance for comparison.
-  - See [design.md, section 9](design.md#9-real-data-collection-edgar).
+  - See [design.md, section 9](design.md#9-real-data-collection).
 - Sources: [Accessing EDGAR data](https://www.sec.gov/os/accessing-edgar-data),
   [Developer resources](https://www.sec.gov/developer), [data.sec.gov](https://data.sec.gov/).
 

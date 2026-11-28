@@ -9,11 +9,8 @@ Timestamps:
 - `observed_at` is when this collector fetched the filing. It is the honest answer to
   "when could we have known?", and it can only be recorded live.
 
-Archive layout under --archive-dir (append-only; files are never rewritten):
-    raw/edgar/YYYY-MM-DD.jsonl        provenance per filing (URLs, hashes, times)
-    documents/YYYY-MM-DD.jsonl        Documents in the input contract
-    events/YYYY-MM-DD.jsonl           one KnownEvent per filing
-    index/edgar_seen.txt              accession numbers already collected
+Storage goes through `storage.py` (LocalArchive for the public archive branch). Window
+mode backfills past windows as replay data (ADR 0016).
 """
 
 import gzip
@@ -26,11 +23,11 @@ import urllib.request
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from html.parser import HTMLParser
-from pathlib import Path
 from typing import Callable
 from zoneinfo import ZoneInfo
 
 from ..models import Document, KnownEvent
+from .storage import Batch
 
 SEC_ARCHIVES = "https://www.sec.gov/Archives/edgar/data"
 SEC_SUBMISSIONS = "https://data.sec.gov/submissions"
@@ -50,20 +47,25 @@ ITEM_EVENT_TYPES = [("2.02", "earnings"), ("2.01", "m_and_a")]
 class Http:
     """Polite fetcher: identifying User-Agent, throttled, retries on 429 and 5xx."""
 
-    def __init__(self, user_agent: str, retries: int = 4, sleep: Callable = time.sleep):
-        if not user_agent or "@" not in user_agent:
+    def __init__(self, user_agent: str, retries: int = 4, sleep: Callable = time.sleep,
+                 min_interval: float = MIN_INTERVAL_SECONDS, require_contact: bool = True,
+                 headers: dict | None = None):
+        if require_contact and (not user_agent or "@" not in user_agent):
             raise ValueError("SEC_USER_AGENT must name the requester and a contact email")
         self.user_agent, self.retries, self.sleep = user_agent, retries, sleep
+        self.min_interval, self.headers = min_interval, headers or {}
         self._last = 0.0
 
     def get(self, url: str) -> bytes:
         for attempt in range(self.retries + 1):
-            wait = MIN_INTERVAL_SECONDS - (time.monotonic() - self._last)
+            wait = self.min_interval - (time.monotonic() - self._last)
             if wait > 0:
                 self.sleep(wait)
             self._last = time.monotonic()
             request = urllib.request.Request(
-                url, headers={"User-Agent": self.user_agent, "Accept-Encoding": "gzip"}
+                url,
+                headers={"User-Agent": self.user_agent, "Accept-Encoding": "gzip"}
+                | self.headers,
             )
             try:
                 with urllib.request.urlopen(request, timeout=30) as response:
@@ -204,40 +206,31 @@ def _absolute(href: str) -> str:
     return href if href.startswith("http") else f"https://www.sec.gov{href}"
 
 
-class Archive:
-    """Append-only archive. Nothing here ever truncates or rewrites a file."""
-
-    def __init__(self, root: Path):
-        self.root = Path(root)
-        self.seen_path = self.root / "index" / "edgar_seen.txt"
-
-    def seen(self) -> set[str]:
-        if not self.seen_path.exists():
-            return set()
-        return {line.strip() for line in self.seen_path.read_text().splitlines() if line.strip()}
-
-    def append(self, relative: str, lines: list[str]) -> None:
-        path = self.root / relative
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a") as handle:
-            for line in lines:
-                handle.write(line + "\n")
+Window = tuple[datetime, datetime]  # inclusive date range, UTC midnight bounds
 
 
 def collect(
     universe: list[dict],
-    archive: Archive,
+    archive,
     http: Http,
     *,
     lookback_days: int = 7,
+    windows: dict[str, list[Window]] | None = None,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
     log: Callable[[str], None] = print,
 ) -> dict[str, int]:
-    """Fetch new 8-K filings for every company in the universe into the archive."""
-    seen = archive.seen()
+    """Fetch new 8-K filings into the archive.
+
+    Live mode (default): filings from the last `lookback_days`, observed_at = fetch time.
+    Window mode (`windows` per ticker): filings dated inside those past windows, marked
+    `collection="replay"` with observed_at = published_at (ADR 0016).
+    """
+    seen = archive.seen("edgar")
     counts = {"filings": 0, "documents": 0, "skipped": 0}
     for company in universe:
         ticker, cik = company["ticker"].upper(), int(company["cik"])
+        if windows is not None and not windows.get(ticker):
+            continue
         submissions = json.loads(http.get(f"{SEC_SUBMISSIONS}/CIK{cik:010d}.json"))
         recent = submissions["filings"]["recent"]
         cutoff = now().date() - timedelta(days=lookback_days)
@@ -245,12 +238,17 @@ def collect(
             accession = recent["accessionNumber"][i]
             if form not in FORMS or accession in seen:
                 continue
-            if datetime.fromisoformat(recent["filingDate"][i]).date() < cutoff:
+            filed = datetime.fromisoformat(recent["filingDate"][i]).date()
+            if windows is None:
+                if filed < cutoff:
+                    continue
+            elif not any(a.date() <= filed <= b.date() for a, b in windows[ticker]):
                 continue
             folder = f"{SEC_ARCHIVES}/{cik}/{accession.replace('-', '')}"
             index_url = f"{folder}/{accession}-index.htm"
             index = parse_filing_index(http.get(index_url).decode("utf-8", "replace"))
             fetched_at = now()
+            replay = windows is not None
             event_id = f"sec:{accession}"
             documents, provenance = [], []
             wanted = [
@@ -281,34 +279,35 @@ def collect(
                         source="sec-8k" if is_main else "sec-8k-exhibit",
                         source_type="filing",
                         published_at=index.accepted_at,
-                        observed_at=fetched_at,
+                        observed_at=index.accepted_at if replay else fetched_at,
                         symbols=[ticker],
                         event_ids=[event_id],
                         url=url,
+                        collection="replay" if replay else "live",
                     )
                 )
             if not documents:
                 counts["skipped"] += 1
                 log(f"{ticker} {accession}: no readable documents, skipped")
                 continue
-            day = fetched_at.strftime("%Y-%m-%d")
             items = recent.get("items", [""] * len(recent["form"]))[i] or ""
-            archive.append(f"raw/edgar/{day}.jsonl", [json.dumps({
-                "accession": accession, "cik": cik, "ticker": ticker, "form": form,
-                "items": items, "filing_date": recent["filingDate"][i],
-                "accepted_at": index.accepted_at.isoformat(),
-                "submissions_acceptance_datetime": recent.get("acceptanceDateTime",
-                                                              [None] * (i + 1))[i],
-                "index_url": index_url, "fetched_at": fetched_at.isoformat(),
-                "documents": provenance,
-            }, sort_keys=True)])
-            archive.append(f"documents/{day}.jsonl",
-                           [d.model_dump_json(exclude_none=True) for d in documents])
-            archive.append(f"events/{day}.jsonl", [KnownEvent(
-                event_id=event_id, symbol=ticker, event_type=_event_type(items),
-                available_at=index.accepted_at, source="sec-8k",
-            ).model_dump_json()])
-            archive.append("index/edgar_seen.txt", [accession])
+            archive.write("edgar", Batch(
+                raw=[{
+                    "accession": accession, "cik": cik, "ticker": ticker, "form": form,
+                    "items": items, "filing_date": recent["filingDate"][i],
+                    "accepted_at": index.accepted_at.isoformat(),
+                    "submissions_acceptance_datetime": recent.get(
+                        "acceptanceDateTime", [None] * (i + 1))[i],
+                    "index_url": index_url, "fetched_at": fetched_at.isoformat(),
+                    "collection": "replay" if replay else "live",
+                    "documents": provenance,
+                }],
+                documents=documents,
+                events=[KnownEvent(event_id=event_id, symbol=ticker,
+                                   event_type=_event_type(items),
+                                   available_at=index.accepted_at, source="sec-8k")],
+                ids=[accession],
+            ), fetched_at)
             seen.add(accession)
             counts["filings"] += 1
             counts["documents"] += len(documents)

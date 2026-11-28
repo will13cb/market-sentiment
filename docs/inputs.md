@@ -24,7 +24,9 @@ For stocks:
 | `symbols` | Which stocks the text is about | Only companies the text is *about*, not every ticker mentioned in passing (see section 3). |
 | `event_ids` | Optional links to structured events | For example `earnings:AAPL:2026Q4` or an EDGAR accession, so later steps can group a press release, its 8-K and the news coverage. |
 | `url` | Optional link back to the original | For audit only. Not scored. |
-| `source_type` | `news`, `filing` or `social` | Required. The pipeline routes each document to the subgraph for its source type. |
+| `source_type` | `news`, `filing`, `social`, `transcript` or `fed` | Required. The pipeline routes each document to the subgraph for its source type. |
+| `collection` | `live` (default) or `replay` | `replay` marks text fetched later for a past window: `observed_at` is then set equal to `published_at` because no real first-seen time exists. Snapshots report the share (`replay_share`). |
+| `text_kind` | `full` (default) or `summary` | `summary` when the article page couldn't be read and only headline plus vendor summary were stored. |
 | `engagement` | Optional count for social posts | Upvotes or the platform's equivalent, as observed at `observed_at`. Used for attention features, never scored. |
 
 The pipeline uses `available_at = max(published_at, observed_at)` and scores only

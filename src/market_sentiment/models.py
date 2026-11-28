@@ -26,7 +26,7 @@ class Document(BaseModel):
     document_id: Nonempty
     text: Nonempty
     source: Nonempty
-    source_type: Literal["news", "filing", "social"]
+    source_type: Literal["news", "filing", "social", "transcript", "fed"]
     published_at: datetime
     observed_at: datetime
     symbols: list[Nonempty] = Field(min_length=1)
@@ -34,6 +34,11 @@ class Document(BaseModel):
     url: str | None = None
     # Social posts only: upvotes or the platform's equivalent, as observed.
     engagement: int | None = Field(default=None, ge=0)
+    # "live": observed_at is when we really first saw it. "replay": collected later for a
+    # past window, so observed_at was set to published_at (see ADR 0016). Never mix them up.
+    collection: Literal["live", "replay"] = "live"
+    # "summary": only a headline and summary were available (paywall, extraction failed).
+    text_kind: Literal["full", "summary"] = "full"
 
     @field_validator("published_at", "observed_at")
     @classmethod

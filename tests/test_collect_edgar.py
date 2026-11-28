@@ -10,7 +10,6 @@ from pathlib import Path
 import pytest
 
 from market_sentiment.collect.edgar import (
-    Archive,
     Http,
     _event_type,
     collect,
@@ -18,6 +17,7 @@ from market_sentiment.collect.edgar import (
     parse_filing_index,
     trim_to_items,
 )
+from market_sentiment.collect.storage import LocalArchive
 from market_sentiment.models import Document, KnownEvent
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -43,7 +43,7 @@ class FakeHttp:
 
 
 def run(tmp_path, http=None):
-    archive = Archive(tmp_path / "archive")
+    archive = LocalArchive(tmp_path / "archive")
     http = http or FakeHttp()
     counts = collect(APPLE, archive, http, lookback_days=7, now=lambda: NOW, log=lambda _: None)
     return counts, archive, http
@@ -88,8 +88,9 @@ def test_second_run_adds_nothing_and_never_rewrites(tmp_path):
 
 
 def test_existing_lines_are_kept_when_appending(tmp_path):
-    archive = Archive(tmp_path / "archive")
-    archive.append("documents/2026-11-02.jsonl", ['{"earlier": true}'])
+    archive = LocalArchive(tmp_path / "archive")
+    (archive.root / "documents").mkdir(parents=True)
+    (archive.root / "documents/2026-11-02.jsonl").write_text('{"earlier": true}\n')
     run(tmp_path)
     text = (archive.root / "documents/2026-11-02.jsonl").read_text()
     assert text.startswith('{"earlier": true}\n') and text.count("\n") == 3
