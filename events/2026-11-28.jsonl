@@ -26,3 +26,6 @@
 {"event_id":"fomc:2026-09-16","symbol":"FED","event_type":"macro","available_at":"2026-09-16T18:00:00Z","source":"fomc-calendar"}
 {"event_id":"fomc:2026-07-29","symbol":"FED","event_type":"macro","available_at":"2026-07-29T18:00:00Z","source":"fomc-calendar"}
 {"event_id":"fomc:2026-06-17","symbol":"FED","event_type":"macro","available_at":"2026-06-17T18:00:00Z","source":"fomc-calendar"}
+{"event_id":"sec:0001628280-26-049213","symbol":"TSLA","event_type":"earnings","available_at":"2026-07-22T20:35:52Z","source":"sec-8k"}
+{"event_id":"sec:0002115436-26-000018","symbol":"XOM","event_type":"earnings","available_at":"2026-10-30T10:32:50Z","source":"sec-8k"}
+{"event_id":"sec:0002115436-26-000006","symbol":"XOM","event_type":"earnings","available_at":"2026-07-31T10:31:39Z","source":"sec-8k"}
