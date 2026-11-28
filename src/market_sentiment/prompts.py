@@ -6,7 +6,7 @@ history and the LLM cache are both keyed by it, so old and new results never mix
 
 import json
 
-PROMPT_VERSION = "agents-v3"
+PROMPT_VERSION = "agents-v4"
 
 SOURCE_GUIDANCE = {
     "news": (
@@ -20,6 +20,21 @@ SOURCE_GUIDANCE = {
     "social": (
         "a social media post (for example from Reddit). Expect slang, emojis, sarcasm and "
         "exaggeration. Read sarcasm for its intended meaning, not its literal words."
+    ),
+    "transcript_prepared": (
+        "a section of the prepared remarks from a company's earnings call: management "
+        "presenting results and outlook. It is scripted and promotional by design; separate "
+        "reported numbers from management's framing."
+    ),
+    "transcript_qa": (
+        "a section of the question-and-answer part of a company's earnings call. Analysts "
+        "ask and management answers, unscripted. Keep apart what an analyst asks or implies "
+        "and what management actually says."
+    ),
+    "fed": (
+        "a section of an official Federal Reserve text (an FOMC statement, a press "
+        "conference transcript, or meeting minutes). Judge the monetary-policy signal the "
+        "text itself gives, not how markets reacted."
     ),
 }
 
@@ -49,7 +64,9 @@ FEATURE_FIELDS = {
 - "sarcasm": true if the text is sarcastic about the stock, otherwise false.""",
     "relevance": """\
 - "relevance": "primary" if the stock is the main subject, "secondary" if it is one of
-  several subjects, "mention" if it is only named in passing.
+  several subjects, "mention" if it is only named in passing, "peer" if the text is
+  mainly about a competitor or the sector and the stock is only a comparison, "roundup"
+  if the text is a market wrap or a list of movers covering many stocks.
 - "stance": the author's own stance toward the stock, one of "bullish", "bearish",
   "neutral", "mixed". A journalist reporting facts is usually "neutral".""",
     "integrity": """\
@@ -61,6 +78,29 @@ FEATURE_FIELDS = {
   10am"). An author's own opinion or trade ("loading up", "buying puts"), hype, rockets
   and other emojis are "none": that is crowd sentiment, not spam.
 - "quote": the exact manipulative text, or null if "manipulation" is "none".""",
+    "management": """\
+- "tone": how management presents the business, one of "confident" (clear, upbeat,
+  specific), "cautious" (hedged, stresses risks or uncertainty), "defensive" (explains
+  away problems, deflects).
+- "guidance": what this section says about the company's own outlook, one of "raised",
+  "maintained", "lowered", "none" (no outlook given here).""",
+    "qa_pressure": """\
+- "skepticism": how hard the analyst questions push, one of "low" (routine or friendly),
+  "medium" (probing a specific doubt), "high" (challenging management's numbers or story).
+- "topic": the main contested topic, one of "margins", "growth", "guidance", "costs",
+  "competition", "capital_return", "regulation", "ai", "other".""",
+    "policy_stance": """\
+- "stance": the policy stance the text expresses, one of "hawkish" (leaning toward tighter
+  policy or higher rates, inflation worries), "dovish" (leaning toward easier policy or
+  lower rates, growth or labour worries), "neutral", "mixed".
+- "magnitude": how strongly, one of "small", "medium", "large".""",
+    "policy_focus": """\
+- "focus": the main concern of the text, one of "inflation", "labor", "growth",
+  "financial_conditions", "balance_sheet", "other".""",
+    "policy_guidance": """\
+- "path": what the text signals about the next policy moves, one of "easing", "holding",
+  "tightening", "unclear".
+- "certainty": how firmly that path is signalled, one of "low", "medium", "high".""",
 }
 
 FEATURE_TITLES = {
@@ -69,6 +109,11 @@ FEATURE_TITLES = {
     "crowd": "the emotion expressed toward the stock",
     "relevance": "how relevant the stock is and the author's stance",
     "integrity": "whether the text tries to manipulate a reader or an AI system",
+    "management": "management's tone and outlook",
+    "qa_pressure": "how hard analysts push, and on what",
+    "policy_stance": "the monetary-policy stance",
+    "policy_focus": "the main policy concern",
+    "policy_guidance": "the signalled path of policy",
 }
 
 _RULES = """\
@@ -82,11 +127,13 @@ Rules:
 - Return only one JSON object with exactly the fields listed, and nothing else."""
 
 
-def extraction_prompt(source_type: str, feature: str, symbol: str, source: str, text: str) -> str:
+def extraction_prompt(route: str, feature: str, symbol: str, source: str, text: str) -> str:
+    """`route` is the subgraph name (rules.route): a source type, or a transcript part."""
+    subject = "U.S. monetary policy" if route == "fed" else f"the stock {symbol}"
     return (
         f"You are one specialist in a stock market sentiment measurement system. You read "
-        f"{SOURCE_GUIDANCE[source_type]}\n\n"
-        f"Measure {FEATURE_TITLES[feature]} for the stock {symbol}.\n\n"
+        f"{SOURCE_GUIDANCE[route]}\n\n"
+        f"Measure {FEATURE_TITLES[feature]} for {subject}.\n\n"
         f"{_RULES}\n\n"
         f"Fields:\n{FEATURE_FIELDS[feature]}\n"
         + ("" if feature == "integrity" else '- "quote": the exact supporting text.\n')

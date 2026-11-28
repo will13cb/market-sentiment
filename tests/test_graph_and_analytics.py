@@ -144,7 +144,7 @@ def test_coverage_and_sufficiency():
     ]
     cov = coverage("AAPL", stories, ms, events, T0 + timedelta(hours=2), 24)
     assert cov.known_event_coverage == 0.5
-    assert cov.source_breadth == pytest.approx(2 / 3)
+    assert cov.source_breadth == pytest.approx(2 / 4)  # earnings: filing, news, social, transcript
     assert not cov.sufficient
     assert any(r.startswith("documents") for r in cov.insufficient_reasons)
 

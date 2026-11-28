@@ -111,7 +111,7 @@ def documents_for(ticker: str, text: str, url: str | None, published: datetime,
                 document_id=f"{ID_PREFIX.get(source, source)}:{ticker}:{stamp}:{part}-{n}",
                 text=section, source=source, source_type="transcript",
                 published_at=published, observed_at=published, symbols=[ticker],
-                event_ids=[event_id], url=url, collection="replay",
+                event_ids=[event_id], url=url, collection="replay", section=part,
             ))
     return documents
 

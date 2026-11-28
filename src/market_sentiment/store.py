@@ -11,7 +11,7 @@ import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
-from .schemas import AgentSnapshot
+from .schemas import AgentSnapshot, MacroSnapshot
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS llm_cache (
@@ -33,6 +33,16 @@ CREATE TABLE IF NOT EXISTS spend (
   usd REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS snapshots (
+  symbol TEXT NOT NULL,
+  as_of TEXT NOT NULL,
+  window_hours INTEGER NOT NULL,
+  model TEXT NOT NULL,
+  rules_version TEXT NOT NULL,
+  prompt_version TEXT NOT NULL,
+  body TEXT NOT NULL,
+  PRIMARY KEY (symbol, as_of, window_hours, model, rules_version, prompt_version)
+);
+CREATE TABLE IF NOT EXISTS macro_snapshots (
   symbol TEXT NOT NULL,
   as_of TEXT NOT NULL,
   window_hours INTEGER NOT NULL,
@@ -122,3 +132,26 @@ class Store:
                 (_utc(before), window_hours, model, rules_version, prompt_version),
             ).fetchall()
         return [AgentSnapshot.model_validate(json.loads(body)) for (body,) in rows]
+
+    # --- Macro (Fed) snapshot history ---------------------------------------------
+
+    def save_macro_snapshot(self, snapshot: MacroSnapshot, prompt_version: str) -> None:
+        with self._lock, self._db:
+            self._db.execute(
+                "INSERT OR REPLACE INTO macro_snapshots VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (snapshot.symbol, _utc(snapshot.as_of), snapshot.window_hours, snapshot.model,
+                 snapshot.rules_version, prompt_version, snapshot.model_dump_json()),
+            )
+
+    def macro_history(
+        self, *, before: datetime, window_hours: int, model: str, rules_version: str,
+        prompt_version: str,
+    ) -> list[MacroSnapshot]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT body FROM macro_snapshots WHERE as_of < ? AND window_hours = ? "
+                "AND model = ? AND rules_version = ? AND prompt_version = ? "
+                "ORDER BY symbol, as_of",
+                (_utc(before), window_hours, model, rules_version, prompt_version),
+            ).fetchall()
+        return [MacroSnapshot.model_validate(json.loads(body)) for (body,) in rows]

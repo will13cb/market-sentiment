@@ -25,7 +25,7 @@ from .prompts import (
     reading_prompt,
     relation_prompt,
 )
-from .rules import GROUP_TEXT_CHARS, agent_text
+from .rules import GROUP_TEXT_CHARS, agent_text, route
 from .schemas import FEATURE_MODELS, Reading, RelationLabel, StoryGrouping
 from .store import Store
 
@@ -186,7 +186,7 @@ class BedrockAgentModel:
 
     def extract(self, feature, document, symbol, sample=0):
         prompt = extraction_prompt(
-            document.source_type, feature, symbol, document.source, agent_text(document.text)
+            route(document), feature, symbol, document.source, agent_text(document.text)
         )
 
         def check(result):
@@ -476,10 +476,39 @@ class StubAgentModel:
                 sarcasm="/s" in text or "oh great" in text,
                 quote=quote,
             )
+        if feature == "management":
+            tone = ("defensive" if any(w in text for w in ("headwind", "challenging", "despite"))
+                    else "confident" if pos else "cautious")
+            guidance = ("raised" if "rais" in text and "guidance" in text
+                        else "lowered" if "lower" in text and "guidance" in text
+                        else "maintained" if "guidance" in text else "none")
+            return FEATURE_MODELS["management"](tone=tone, guidance=guidance, quote=quote)
+        if feature == "qa_pressure":
+            skepticism = ("high" if any(w in text for w in ("concern", "why", "worried"))
+                          else "medium" if "?" in text else "low")
+            topic = next((t for t in ("margins", "guidance", "costs", "competition") if t in text),
+                         "other")
+            return FEATURE_MODELS["qa_pressure"](skepticism=skepticism, topic=topic, quote=quote)
+        if feature == "policy_stance":
+            hawk = any(w in text for w in ("inflation remains elevated", "tighten", "raise the target"))
+            dove = any(w in text for w in ("lower the target", "cut", "softening", "easing"))
+            stance = "mixed" if hawk and dove else "hawkish" if hawk else "dovish" if dove else "neutral"
+            return FEATURE_MODELS["policy_stance"](stance=stance, magnitude="medium", quote=quote)
+        if feature == "policy_focus":
+            focus = next((f for f, w in (("inflation", "inflation"), ("labor", "employment"),
+                                         ("growth", "growth")) if w in text), "other")
+            return FEATURE_MODELS["policy_focus"](focus=focus, quote=quote)
+        if feature == "policy_guidance":
+            path = ("easing" if any(w in text for w in ("lower the target", "cut"))
+                    else "tightening" if "raise the target" in text
+                    else "holding" if "maintain" in text else "unclear")
+            return FEATURE_MODELS["policy_guidance"](path=path, certainty="medium", quote=quote)
         aliases = (symbol.lower(), *_ALIASES.get(symbol, ()))
         opening = " ".join(document.text.lower().split()[:8])
         named = any(a in text for a in aliases)
-        if len(document.symbols) == 1:
+        if "stock market today" in text or "movers" in opening:
+            relevance = "roundup"
+        elif len(document.symbols) == 1:
             relevance = "primary" if named else "mention"
         else:
             relevance = "secondary" if any(a in opening for a in aliases) else "mention"

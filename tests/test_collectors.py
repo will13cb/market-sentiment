@@ -378,3 +378,44 @@ def test_transcripts_from_the_bucket_inbox_are_imported_once_with_their_source()
     again = S3Archive("b", client=s3, run_id="imp2")
     assert transcripts.import_inbox(again, log=lambda _: None)["transcripts"] == 0
     assert docs[0]["document_id"] == "company-ir:XOM:2026-07-31:prepared-1"
+
+
+# --- news text cleaning ----------------------------------------------------------------
+
+def test_teaser_stub_becomes_headline_and_summary():
+    from market_sentiment.collect.clean import article_text
+    body = ("Stock Market Today: Something Else Entirely (Live Coverage) · A Daily "
+            "Jane Roe August 3, 2026 7 min read AAPL MSFT Teaser sentence. "
+            "Continue Reading Terms and Privacy Policy Your Privacy Choices More Info")
+    text, kind = article_text("Synthetic headline about AAPL", "Synthetic summary.", body)
+    assert kind == "summary" and text == "Synthetic headline about AAPL\n\nSynthetic summary."
+
+
+def test_boilerplate_lines_are_removed_and_the_article_kept():
+    from market_sentiment.collect.clean import article_text
+    paragraph = "Synthetic article sentence about Apple's quarter. " * 12
+    body = "\n".join(["Synthetic headline", "This post may contain links from our sponsors and "
+                      "affiliates, and X may receive compensation.", paragraph,
+                      "Contact [email protected] for any questions or corrections."])
+    text, kind = article_text("Synthetic headline", "s", body)
+    assert kind == "full" and text == f"Synthetic headline\n\n{paragraph.strip()}"
+
+
+def test_reclean_rewrites_stored_news_as_a_new_run_and_retires_the_old():
+    s3 = FakeS3()
+    item = {"id": 7, "headline": "Synthetic headline", "summary": "Synthetic summary.",
+            "url": "https://news.example/7", "datetime": 1793803063, "source": "Yahoo"}
+    stub = Document(document_id="finnhub:7", source="yahoo", source_type="news",
+                    text="Synthetic headline\n\nOther article teaser. Continue Reading",
+                    published_at=NOW, observed_at=NOW, symbols=["AAPL"], collection="replay")
+    S3Archive("b", client=s3, run_id="old").write(
+        "news", Batch(raw=[{"source_id": "finnhub:7", "finnhub": item}], documents=[stub],
+                      ids=["finnhub:7"]), NOW)
+    counts = news.reclean(S3Archive("b", client=s3, run_id="clean"), log=lambda _: None)
+    assert counts == {"documents": 1, "changed": 1, "now_summary": 1, "runs_retired": 1}
+    reader = S3Archive("b", client=s3)
+    assert reader.retired("news") == {"old"} and reader.seen("news") == {"finnhub:7"}
+    [line] = reader.read_lines("documents")["news"]
+    doc = json.loads(line)
+    assert doc["text"] == "Synthetic headline\n\nSynthetic summary." and doc["text_kind"] == "summary"
+    assert "news/documents/old-0001.jsonl" in s3.objects  # kept for audit

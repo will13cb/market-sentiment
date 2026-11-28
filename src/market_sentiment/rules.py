@@ -7,15 +7,15 @@ snapshots computed under different rules are not comparable.
 
 import re
 
-RULES_VERSION = "rules-4"
+RULES_VERSION = "rules-5"
 
 # Tone of one measurement = direction sign x magnitude weight, in [-1, 1].
 DIRECTION_SIGN = {"positive": 1.0, "negative": -1.0, "mixed": 0.0, "neutral": 0.0}
 MAGNITUDE_WEIGHT = {"small": 1 / 3, "medium": 2 / 3, "large": 1.0}
 
-# Documents that only mention a stock in passing are counted but excluded from tone,
-# stories and coverage.
-EXCLUDED_RELEVANCE = {"mention"}
+# Documents that only mention a stock in passing, are mainly about a peer, or are market
+# roundups are counted but excluded from tone, stories and coverage.
+EXCLUDED_RELEVANCE = {"mention", "peer", "roundup"}
 
 # Manipulative text is flagged. A document is flagged if the regex patterns match
 # (obvious instructions to an AI, matched case-insensitively) OR the integrity agent
@@ -63,10 +63,20 @@ GROUP_TEXT_CHARS = 1500
 INTENSITY_SCORE = {"low": 1 / 3, "medium": 2 / 3, "high": 1.0}
 
 # Fact vs perception: claims counted as factual, and only from these source types (a
-# social post is never factual, whatever label it gets); everything else in news and
-# social is perception (framing, opinion, rumour, crowd mood).
+# social post is never factual, whatever label it gets); everything else is perception
+# (framing, opinion, rumour, crowd mood). Earnings-call prepared remarks can be factual;
+# the Q&A (analysts' questions and unscripted answers) counts as perception.
 FACTUAL_CLAIMS = {"confirmed_fact"}
-FACTUAL_SOURCE_TYPES = {"filing", "news"}
+FACTUAL_SOURCE_TYPES = {"filing", "news", "transcript_prepared"}
+
+# Earnings-call labels on a numeric scale. UNCALIBRATED ASSUMPTIONS, like SUFFICIENCY.
+MANAGEMENT_TONE_SCORE = {"confident": 1.0, "cautious": 0.0, "defensive": -1.0}
+SKEPTICISM_SCORE = {"low": 0.0, "medium": 0.5, "high": 1.0}
+
+# Fed text: hawkish (tighter policy) is +, dovish is -, times the stated magnitude.
+STANCE_SIGN = {"hawkish": 1.0, "dovish": -1.0, "neutral": 0.0, "mixed": 0.0}
+CERTAINTY_SCORE = {"low": 1 / 3, "medium": 2 / 3, "high": 1.0}
+FED_SYMBOL = "FED"
 DIVERGENCE_THRESHOLD = 0.5  # |perceived - factual| at or above this is flagged
 
 # Story grouping: the grouping agent sorts each symbol's scored documents into stories.
@@ -78,7 +88,7 @@ GROUP_MAX_DOCUMENTS = 25
 
 # Source types expected to cover each kind of event, for the source-breadth measure.
 EXPECTED_SOURCES = {
-    "earnings": {"filing", "news", "social"},
+    "earnings": {"filing", "news", "social", "transcript"},
     "guidance": {"filing", "news"},
     "m_and_a": {"filing", "news"},
     "legal_regulatory": {"filing", "news"},
@@ -110,9 +120,38 @@ def agent_text(text: str, limit: int = AGENT_TEXT_CHARS) -> str:
     return text[:limit]
 
 
+def stance_score(stance: str, magnitude: str) -> float:
+    return STANCE_SIGN[stance] * MAGNITUDE_WEIGHT[magnitude]
+
+
+def transcript_section(document) -> str | None:
+    """"prepared" or "qa" for a transcript: the field if set, else the ID suffix."""
+    if document.section:
+        return document.section
+    tail = document.document_id.rsplit(":", 1)[-1]
+    return "qa" if tail.startswith("qa") else "prepared" if tail.startswith("prepared") else None
+
+
+def route(document) -> str:
+    """The subgraph a document goes to: its source type, except transcripts, which go to
+    `transcript_prepared` or `transcript_qa` (prepared when the section is unknown)."""
+    if document.source_type == "transcript":
+        return "transcript_qa" if transcript_section(document) == "qa" else "transcript_prepared"
+    return document.source_type
+
+
+def fed_kind(document_id: str) -> str:
+    """`fed:statement:20261028` -> "statement"."""
+    parts = document_id.split(":")
+    kind = parts[1] if len(parts) > 2 and parts[0] == "fed" else "other"
+    return kind if kind in {"statement", "presconf", "minutes"} else "other"
+
+
 def credibility(source_type: str, source: str) -> str:
     if source_type in {"filing", "fed"}:
         return "official"
+    if source_type == "transcript":
+        return "company"
     if source_type == "social":
         return "social"
     return "established_news" if source.lower() in ESTABLISHED_NEWS_SOURCES else "other_news"
@@ -128,7 +167,6 @@ def flags(text: str, manipulation: str | None = None) -> list[str]:
     return sorted(found)
 
 
-def is_factual(source_type: str, claim_status: str) -> bool:
-    return source_type == "filing" or (
-        source_type in FACTUAL_SOURCE_TYPES and claim_status in FACTUAL_CLAIMS
-    )
+def is_factual(source_type: str, claim_status: str, section: str | None = None) -> bool:
+    kind = f"transcript_{section or 'prepared'}" if source_type == "transcript" else source_type
+    return kind == "filing" or (kind in FACTUAL_SOURCE_TYPES and claim_status in FACTUAL_CLAIMS)

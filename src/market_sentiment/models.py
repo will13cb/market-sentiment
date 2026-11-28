@@ -39,6 +39,9 @@ class Document(BaseModel):
     collection: Literal["live", "replay"] = "live"
     # "summary": only a headline and summary were available (paywall, extraction failed).
     text_kind: Literal["full", "summary"] = "full"
+    # Transcripts only: prepared remarks or the analyst Q&A. Routes the document to the
+    # matching subgraph; when absent, the ID suffix (":prepared-1", ":qa-2") is used.
+    section: Literal["prepared", "qa"] | None = None
 
     @field_validator("published_at", "observed_at")
     @classmethod

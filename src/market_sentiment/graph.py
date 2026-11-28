@@ -1,8 +1,10 @@
 """The multi-agent LangGraph pipeline for one snapshot time.
 
 prepare (code)
-  -> one subgraph per source type: news | filing | social
-       each runs its feature specialists (LLM) in parallel, then validate (code)
+  -> one subgraph per route: news | filing | social | transcript_prepared | transcript_qa
+     | fed. Each runs its feature specialists (LLM) in parallel, then validate (code).
+     Fed documents become macro measurements for the separate FED macro snapshot; they
+     skip stories and relations.
   -> plan_grouping (code): one block per symbol, with known same-story pairs (shared
      event IDs, identical text); split only above a size limit, as a cost guard
   -> group_stories (LLM, both orders) per block: which documents form each story
@@ -30,9 +32,12 @@ from .llm import AgentModel, SampledModel, quote_in_text
 from .models import Document, KnownEvent
 from .prompts import PROMPT_VERSION
 from .schemas import (
+    MACRO_SUBGRAPHS,
     SOURCE_FEATURES,
     AgentSnapshot,
     GroupingDecision,
+    MacroMeasurement,
+    MacroSnapshot,
     Measurement,
     Quarantine,
     Relation,
@@ -47,9 +52,12 @@ class GraphState(TypedDict, total=False):
     window_hours: int
     symbols: list[str]
     history: list[AgentSnapshot]
+    macro_history: list[MacroSnapshot]
     eligible: list[Document]
     known_events: list[KnownEvent]
     measurements: Annotated[list[Measurement], operator.add]
+    macro_measurements: Annotated[list[MacroMeasurement], operator.add]
+    macro_snapshots: list[MacroSnapshot]
     blocks: list[tuple[str, list[str], list[tuple[str, str]]]]
     groupings: Annotated[list[GroupingDecision], operator.add]
     hard: dict
@@ -67,6 +75,7 @@ class SourceState(TypedDict, total=False):
     outputs: Annotated[list[tuple], operator.add]  # (feature, labels, agreement)
     errors: Annotated[list[tuple], operator.add]  # (feature, message)
     measurements: Annotated[list[Measurement], operator.add]
+    macro_measurements: Annotated[list[MacroMeasurement], operator.add]
     quarantined: Annotated[list[Quarantine], operator.add]
 
 
@@ -78,9 +87,9 @@ def _error(exc: Exception) -> str:
     return str(exc)[:500]
 
 
-def build_source_subgraph(source_type: str, model: SampledModel, strict: bool = False):
-    """Feature specialists for one source type, in parallel, then deterministic validation."""
-    features = SOURCE_FEATURES[source_type]
+def build_source_subgraph(route: str, model: SampledModel, strict: bool = False):
+    """Feature specialists for one route, in parallel, then deterministic validation."""
+    features = SOURCE_FEATURES[route]
 
     def specialist(feature: str):
         def run(state: SourceState):
@@ -120,6 +129,23 @@ def build_source_subgraph(source_type: str, model: SampledModel, strict: bool = 
                     )
                 ]
             }
+        if route in MACRO_SUBGRAPHS:
+            stance = outputs["policy_stance"]
+            return {
+                "macro_measurements": [
+                    MacroMeasurement(
+                        document_id=document.document_id, symbol=symbol,
+                        kind=rules.fed_kind(document.document_id), source=document.source,
+                        available_at=document.available_at, text_sha256=_sha256(document.text),
+                        event_ids=document.event_ids, collection=document.collection,
+                        model=model.name, prompt_version=PROMPT_VERSION,
+                        policy_stance=stance, policy_focus=outputs["policy_focus"],
+                        policy_guidance=outputs["policy_guidance"],
+                        stance_score=rules.stance_score(stance.stance, stance.magnitude),
+                        agreement=dict(sorted(agreement.items())),
+                    )
+                ]
+            }
         event = outputs["event"]
         return {
             "measurements": [
@@ -128,6 +154,8 @@ def build_source_subgraph(source_type: str, model: SampledModel, strict: bool = 
                     symbol=symbol,
                     source=document.source,
                     source_type=document.source_type,
+                    section=rules.transcript_section(document)
+                    if document.source_type == "transcript" else None,
                     credibility=rules.credibility(document.source_type, document.source),
                     available_at=document.available_at,
                     text_sha256=_sha256(document.text),
@@ -146,6 +174,8 @@ def build_source_subgraph(source_type: str, model: SampledModel, strict: bool = 
                     crowd=outputs.get("crowd"),
                     integrity=outputs.get("integrity"),
                     relevance=outputs["relevance"],
+                    management=outputs.get("management"),
+                    qa_pressure=outputs.get("qa_pressure"),
                     tone=rules.tone(event.direction, event.magnitude),
                     agreement=dict(sorted(agreement.items())),
                 )
@@ -172,7 +202,8 @@ def build_graph(base_model: AgentModel, samples: int = 1, strict: bool = False):
         hours = state["window_hours"]
         if hours <= 0:
             raise ValueError("window_hours must be positive")
-        universe = sorted({s.strip().upper() for s in state["symbols"]})
+        # FED is not a stock: its documents always go to the macro branch.
+        universe = sorted({s.strip().upper() for s in state["symbols"]} - {rules.FED_SYMBOL})
         if not universe or not all(universe):
             raise ValueError("provide at least one nonempty symbol")
         seen: dict[str, Document] = {}
@@ -195,12 +226,14 @@ def build_graph(base_model: AgentModel, samples: int = 1, strict: bool = False):
         }
 
     def dispatch_sources(state: GraphState):
-        sends = [
-            Send(document.source_type, {"document": document, "symbol": symbol})
-            for document in state["eligible"]
-            if document.source_type in SOURCE_FEATURES  # no subgraph yet: not measured
-            for symbol in sorted(set(document.symbols) & set(state["symbols"]))
-        ]
+        sends = []
+        for document in state["eligible"]:
+            route = rules.route(document)
+            if route in MACRO_SUBGRAPHS:
+                sends.append(Send(route, {"document": document, "symbol": rules.FED_SYMBOL}))
+                continue
+            sends += [Send(route, {"document": document, "symbol": symbol})
+                      for symbol in sorted(set(document.symbols) & set(state["symbols"]))]
         return sends or ["plan_grouping"]
 
     def plan_grouping(state: GraphState):
@@ -328,7 +361,13 @@ def build_graph(base_model: AgentModel, samples: int = 1, strict: bool = False):
 
     def build_snapshots(state: GraphState):
         measurements = sorted(state.get("measurements", []), key=lambda m: (m.symbol, m.document_id))
+        macro = sorted(state.get("macro_measurements", []), key=lambda m: m.document_id)
+        fed_in_window = any(rules.route(d) in MACRO_SUBGRAPHS for d in state["eligible"])
         return {
+            "macro_snapshots": [
+                analytics.macro_snapshot(rules.FED_SYMBOL, state["as_of"], state["window_hours"],
+                                         model.name, macro, state.get("macro_history", []))
+            ] if fed_in_window else [],
             "snapshots": [
                 analytics.snapshot(
                     symbol, state["as_of"], state["window_hours"], model.name, measurements,
@@ -385,7 +424,12 @@ def build_graph(base_model: AgentModel, samples: int = 1, strict: bool = False):
                     }
                 )
             )
-        return {"results": sorted(results, key=lambda s: s.symbol)}
+        macro = [
+            m.model_copy(update={"quarantined_count": sum(q.symbol == m.symbol
+                                                          for q in quarantined)})
+            for m in state.get("macro_snapshots", [])
+        ]
+        return {"results": sorted(results, key=lambda s: s.symbol), "macro_snapshots": macro}
 
     graph = StateGraph(GraphState)
     graph.add_node("prepare", prepare)

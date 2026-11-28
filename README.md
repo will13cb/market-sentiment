@@ -1,7 +1,7 @@
 # Market sentiment agents
 
 A **multi-agent LangGraph pipeline** that measures stock market sentiment from
-timestamped news, company filings and Reddit-style posts. It produces, per stock and
+timestamped news, company filings, earnings-call transcripts and Reddit-style posts, with a separate branch for Federal Reserve text. It produces, per stock and
 cutoff time, a snapshot of many features: what happened, how factual it is, crowd
 emotion, fact vs perception, change over time, and how much of the picture the analysed
 stories cover.
@@ -24,7 +24,9 @@ integration waits for validated features ([ADR 0006](docs/decisions/0006-defer-e
 ```mermaid
 flowchart LR
     A[Documents + known events] --> B[prepare]
-    B --> C[news / filing / social subgraphs<br/>feature specialists in parallel]
+    B --> C[news / filing / social / transcript subgraphs<br/>feature specialists in parallel]
+    B --> M[fed subgraph<br/>macro branch]
+    M --> E
     C --> D[grouping agent: stories,<br/>then relations]
     D --> E[snapshots: features, fact vs perception,<br/>change over time, coverage]
     E --> F[reading agent]
@@ -110,8 +112,9 @@ One JSON object per line in `--input`:
 or `fed`), `published_at`, `observed_at` and nonempty `symbols` are required. `event_ids`,
 `url` and `engagement` (social posts only: upvotes or the platform's equivalent) are
 optional, as are `collection` (`live`, the default, or `replay` for documents fetched later
-for past windows) and `text_kind` (`full`, the default, or `summary` when only a headline
-and summary could be stored).
+for past windows), `text_kind` (`full`, the default, or `summary` when only a headline
+and summary could be stored) and, for transcripts, `section` (`prepared` or `qa`; read
+from the ID suffix when absent). Fed documents use the symbol `FED`.
 Timestamps must include a timezone. Unknown fields fail validation. Use source-qualified
 IDs. One ID with conflicting content stops the run.
 
@@ -124,7 +127,7 @@ of input means, and [docs/data-sources.md](docs/data-sources.md) for where to ge
 
 ## Outputs
 
-Per cutoff, `--out-dir/<YYYYMMDDTHHMMSSZ>/` contains six files:
+Per cutoff, `--out-dir/<YYYYMMDDTHHMMSSZ>/` contains eight files:
 
 - `measurements.jsonl`: one record per (document, symbol) with all specialist labels,
   quotes and deterministic fields
@@ -133,7 +136,11 @@ Per cutoff, `--out-dir/<YYYYMMDDTHHMMSSZ>/` contains six files:
 - `stories.jsonl`: documents linked into stories
 - `relations.jsonl`: how each document relates to its story's anchor
 - `snapshots.jsonl`: one snapshot per symbol (fields in
-  [design.md section 7](docs/design.md#7-snapshot-output-agents-3))
+  [design.md section 7](docs/design.md#7-snapshot-output-agents-4))
+- `macro_measurements.jsonl`, `macro_snapshots.jsonl`: the Fed branch: one record per Fed
+  document, and the `FED` macro snapshot (stance, focus, guidance, statement vs press
+  conference; [design.md section 7](docs/design.md#7-snapshot-output-agents-4)). Empty when
+  no Fed documents are in the window.
 - `quarantine.jsonl`: steps that gave no valid answer after retries, with the error
 
 ## Collect real documents (ingestion only)
@@ -151,6 +158,7 @@ where it is stored and how its timestamps are set: **[docs/data-provenance.md](d
 | `news` | Finnhub company news, full article text | `s3://$ARCHIVE_BUCKET` |
 | `transcripts` | earnings-call transcripts from `--list` or `--from-dir` | `s3://$ARCHIVE_BUCKET` |
 | `forum` | Reddit posts via Arctic Shift (optional) | `s3://$ARCHIVE_BUCKET` |
+| `news-reclean` | apply the current text cleaner to stored news, no refetch (new run, old runs retired) | `s3://$ARCHIVE_BUCKET` |
 | `retire` | mark earlier S3 runs of a source as superseded (nothing is deleted) | `s3://$ARCHIVE_BUCKET` |
 
 ```bash

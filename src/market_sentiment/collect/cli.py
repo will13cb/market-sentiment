@@ -104,6 +104,10 @@ def main(argv: list[str] | None = None) -> None:
     r.add_argument("--tickers", nargs="+")
     r.add_argument("--per-window", type=int, default=10)
 
+    rc = sub.add_parser("news-reclean", help="Apply the current text cleaner to stored news "
+                                             "(no refetch; old runs retired, not deleted)")
+    rc.add_argument("--archive", default=_licensed_target(), help="s3://bucket")
+
     x = sub.add_parser("retire", help="Mark earlier S3 runs of a source as superseded "
                                       "(append-only marker; nothing is deleted)")
     x.add_argument("--archive", default=_licensed_target(), help="s3://bucket")
@@ -118,6 +122,12 @@ def main(argv: list[str] | None = None) -> None:
             raise SystemExit("market-sentiment-collect: retire works on s3:// archives only")
         archive.retire(args.retire_source, args.runs, args.reason.replace("\n", " "))
         print(json.dumps({"retired": args.runs, "source": args.retire_source}))
+        return
+    if args.source == "news-reclean":
+        archive = open_archive(args.archive)
+        if not hasattr(archive, "retire"):
+            raise SystemExit("market-sentiment-collect: news-reclean works on s3:// archives only")
+        print(json.dumps(news.reclean(archive, log=lambda line: print(line, file=sys.stderr))))
         return
     _check_target(args.source, args.archive)
     log = lambda line: print(line, file=sys.stderr)  # noqa: E731

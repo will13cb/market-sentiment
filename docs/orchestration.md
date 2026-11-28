@@ -7,9 +7,11 @@ The pipeline is one LangGraph `StateGraph` built in
 documents), one `relate` run per related document pair, and one `read` run per stock. Parallel branches merge through list reducers and are sorted afterwards, so the
 output order is deterministic. Why it is built this way: [design.md](design.md).
 
-Subgraphs exist for `news`, `filing` and `social`. Documents of type `fed` and `transcript`
-are accepted by the input contract but not routed until their subgraphs are built
-([roadmap, P2](roadmap.md#proof-of-concept-stage-now)); this page will gain them then.
+Six subgraphs: `news`, `filing`, `social`, `transcript_prepared`, `transcript_qa` and
+`fed`. A document goes to one of them by `rules.route`. The `fed` subgraph is the macro
+branch: it measures Fed text as symbol `FED`, waits at `plan_grouping` like the others,
+skips stories and relations, and feeds only the macro snapshot built in `build_snapshots`
+([ADR 0018](decisions/0018-fed-and-transcript-subgraphs.md)).
 
 ## Compiled graph
 
@@ -26,6 +28,9 @@ graph TD;
     prepare -.-> news_start
     prepare -.-> filing_start
     prepare -.-> social_start
+    prepare -.-> tp_start
+    prepare -.-> tq_start
+    prepare -.-> fed_start
     prepare -.-> plan_grouping
     subgraph news
         news_start([start]) --> news_event[event] & news_fact[fact] & news_crowd[crowd] & news_relevance[relevance] & news_integrity[integrity]
@@ -39,9 +44,24 @@ graph TD;
         social_start([start]) --> social_event[event] & social_fact[fact] & social_crowd[crowd] & social_relevance[relevance] & social_integrity[integrity]
         social_event & social_fact & social_crowd & social_relevance & social_integrity --> social_validate[validate]
     end
+    subgraph transcript_prepared
+        tp_start([start]) --> tp_event[event] & tp_fact[fact] & tp_relevance[relevance] & tp_management[management]
+        tp_event & tp_fact & tp_relevance & tp_management --> tp_validate[validate]
+    end
+    subgraph transcript_qa
+        tq_start([start]) --> tq_event[event] & tq_fact[fact] & tq_relevance[relevance] & tq_qa[qa_pressure]
+        tq_event & tq_fact & tq_relevance & tq_qa --> tq_validate[validate]
+    end
+    subgraph fed
+        fed_start([start]) --> fed_stance[policy_stance] & fed_focus[policy_focus] & fed_guidance[policy_guidance]
+        fed_stance & fed_focus & fed_guidance --> fed_validate[validate]
+    end
     news_validate --> plan_grouping
     filing_validate --> plan_grouping
     social_validate --> plan_grouping
+    tp_validate --> plan_grouping
+    tq_validate --> plan_grouping
+    fed_validate --> plan_grouping
     plan_grouping -.-> group_stories
     plan_grouping -.-> build_stories
     group_stories --> build_stories
@@ -59,16 +79,17 @@ graph TD;
 | Node | Kind | Reads | Writes | Quarantined when |
 | --- | --- | --- | --- | --- |
 | `prepare` | code | `documents`, `events`, `as_of`, `window_hours`, `symbols` | `eligible`, `known_events`, normalised `symbols` | `as_of` has no timezone, the window isn't positive, there are no symbols, a document is invalid, or one ID has conflicting content |
-| `news`, `filing`, `social` | subgraph | one `document` and one `symbol` | `measurements` (one record) | a specialist gives no valid answer after 3 attempts, or a quote fails the check |
-| `event`, `fact`, `crowd`, `relevance`, `integrity` | LLM, inside the subgraphs | the document and symbol | that feature's labels and a quote | (retries inside the model layer) |
-| `validate` | code, inside the subgraphs | all specialist outputs | a `Measurement` with `tone`, `credibility`, `flags` | a missing output or a failed quote check |
+| `news`, `filing`, `social`, `transcript_prepared`, `transcript_qa` | subgraph | one `document` and one `symbol` | `measurements` (one record) | a specialist gives no valid answer after 3 attempts, or a quote fails the check |
+| `fed` | subgraph (macro branch) | one Fed `document`, symbol `FED` | `macro_measurements` (one record) | as above |
+| `event`, `fact`, `crowd`, `relevance`, `integrity`, `management`, `qa_pressure`, `policy_stance`, `policy_focus`, `policy_guidance` | LLM, inside the subgraphs | the document and symbol | that feature's labels and a quote | (retries inside the model layer) |
+| `validate` | code, inside the subgraphs | all specialist outputs | a `Measurement` with `tone`, `credibility`, `flags`, `section`; in `fed`, a `MacroMeasurement` with `kind` and `stance_score` | a missing output or a failed quote check |
 | `plan_grouping` | code | `measurements`, document texts | one block per stock with its known same-story pairs (shared event ID, identical text); single documents recorded directly | |
 | `group_stories` | LLM, both orders | one block's documents and known pairs | one `GroupingDecision`: both answers and the final grouping (where they disagree, documents stay together only if both agreed) | no valid grouping after 3 attempts (every document exactly once, known pairs together) |
 | `build_stories` | code | `measurements`, all `groupings` | `stories` from the final groupings, plus `repeats` relations for identical copies | |
 | `relate` | LLM, both orders | one story, its anchor and one later document | one `Relation`, `uncertain` if the two orders disagree | no valid answer after 3 attempts |
-| `build_snapshots` | code | measurements, stories, known events, `history` | one `AgentSnapshot` per symbol, without a reading | |
+| `build_snapshots` | code | measurements, stories, known events, `history`; macro measurements, `macro_history` | one `AgentSnapshot` per symbol, without a reading; one `MacroSnapshot` for `FED` when Fed documents are in the window | |
 | `read` | LLM, both orders | one snapshot's numbers and story labels (no text) | a reading, or none if the orders disagree | no valid answer after 3 attempts |
-| `finalize` | code | snapshots and readings | `results`, sorted by symbol | |
+| `finalize` | code | snapshots and readings | `results`, sorted by symbol; `macro_snapshots` with their quarantine count | |
 
 If a step has nothing to fan out to (no eligible documents, no stock with more than one
 document, no multi-document stories, no stock with stories), the graph skips straight to the next code

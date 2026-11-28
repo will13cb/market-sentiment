@@ -39,12 +39,12 @@ What the live runs showed, and what is still open:
 | Step | What | Status |
 | --- | --- | --- |
 | P1 | **Corpus.** Collectors, S3 archive, windows; transcript parser `fool-2`; TSLA/XOM windows fixed. | done; reruns pending (windows, transcripts, news for TSLA and XOM, edgar-backfill) |
-| P2 | **Fed and transcript subgraphs.** See below. Their documents are stored but skipped by the router today. | next |
-| P3 | **One-window live run** (AAPL's latest earnings and the Oct 28 FOMC, about $0.50), then the full corpus under the $25 cap (estimate $8–15). | after P2 |
+| P2 | **Fed and transcript subgraphs.** See below ([ADR 0018](decisions/0018-fed-and-transcript-subgraphs.md)). Plus a news text cleaner (`clean-1`) and `news-reclean` for stored news. | built (offline tests); live check in P3 |
+| P3 | **News re-clean, then a one-window live run**: Actions → collect → `news-reclean`, then one window (AAPL's latest earnings and the Oct 28 FOMC, about $0.50), then the full corpus under the $25 cap (estimate $8–15). | after P2 |
 | P4 | **EDMP connection.** Versioned snapshot tables, loader, opt-in training view; supersedes [ADR 0006](decisions/0006-defer-edmp-integration.md) for this demo (ADR 0017). | after P3 |
 | P5 | **Write-up** `docs/poc-report.md`: corpus counts, agreement, order checks, quarantines, example divergences, Fed stance across 4 meetings, cost and time. | last |
 
-**P2 in detail** (prompts `agents-v4`, rules `rules-5`, snapshot schema `agents-4`, ADR 0018):
+**P2 as built** (prompts `agents-v4`, rules `rules-5`, snapshot schema `agents-4`, ADR 0018):
 
 - **Fed subgraph:** `policy_stance` (hawkish, dovish, neutral, mixed; magnitude; quote),
   `policy_focus` (inflation, labor, growth, financial_conditions, balance_sheet, other;

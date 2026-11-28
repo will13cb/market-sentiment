@@ -5,13 +5,14 @@
 recorded in the [decision records](decisions/README.md); add a new record when a
 decision changes, and update this page to match.
 
-Last updated: 2026-11-28 · prompts `agents-v3` · rules `rules-4` · snapshot schema `agents-3`
+Last updated: 2026-11-28 · prompts `agents-v4` · rules `rules-5` · snapshot schema `agents-4` · macro snapshot `macro-1`
 
 ## 1. Purpose and scope
 
-Measure **market sentiment for individual US stocks** from timestamped text (news,
-company filings, Reddit-style posts; Fed text and earnings-call transcripts are collected,
-and their subgraphs are next). The output is a per-stock **snapshot of many
+Measure **market sentiment for individual US stocks** from timestamped text: news,
+company filings, earnings-call transcripts and Reddit-style posts. Federal Reserve text is
+measured by its own branch into a separate **macro snapshot**, which is not mixed into
+stock snapshots ([ADR 0018](decisions/0018-fed-and-transcript-subgraphs.md)). The output is a per-stock **snapshot of many
 features** at a cutoff time, for later use as model inputs in EDMP. The output is not a
 single tone score.
 
@@ -63,6 +64,8 @@ flowchart TB
     prepare -- "news docs" --> news
     prepare -- "filing docs" --> filing
     prepare -- "social docs" --> social
+    prepare -- "transcript sections" --> tp & tq
+    prepare -- "Fed docs (symbol FED)" --> fed
     subgraph news["news subgraph"]
         n1["event"] & n2["fact"] & n3["crowd"] & n4["relevance"] & n5["integrity"] --> nv["validate (code)"]
     end
@@ -72,7 +75,17 @@ flowchart TB
     subgraph social["social subgraph"]
         s1["event"] & s2["fact"] & s3["crowd"] & s4["relevance"] & s5["integrity"] --> sv["validate (code)"]
     end
-    news & filing & social --> plan["plan_grouping (code)<br/>one block per stock,<br/>known same-story pairs"]
+    subgraph tp["transcript_prepared subgraph"]
+        p1["event"] & p2["fact"] & p3["relevance"] & p4["management"] --> pv["validate (code)"]
+    end
+    subgraph tq["transcript_qa subgraph"]
+        q1["event"] & q2["fact"] & q3["relevance"] & q4["qa_pressure"] --> qv["validate (code)"]
+    end
+    subgraph fed["fed subgraph (macro branch)"]
+        d1["policy_stance"] & d2["policy_focus"] & d3["policy_guidance"] --> dv["validate (code)"]
+    end
+    news & filing & social & tp & tq --> plan["plan_grouping (code)<br/>one block per stock,<br/>known same-story pairs"]
+    fed -. "macro measurements:<br/>no stories, no relations" .-> snap
     plan --> group["group_stories (LLM, both orders)<br/>which documents form each story"]
     group --> build["build_stories (code)<br/>stories from the agreed grouping"]
     build --> relate["relate (LLM, both orders)"]
@@ -80,7 +93,7 @@ flowchart TB
     store[("SQLite store<br/>cache, spend, history")] -.-> snap
     snap --> read["read (LLM, both orders)"]
     read --> fin["finalize (code)"]
-    fin --> out[/"measurements, groupings, stories,<br/>relations, snapshots"/]
+    fin --> out[/"measurements, groupings, stories, relations,<br/>snapshots, macro measurements, macro snapshots"/]
 ```
 
 Node by node, with the graph exactly as LangGraph compiles it:
@@ -94,47 +107,61 @@ Node by node, with the graph exactly as LangGraph compiles it:
 | `llm.py` | `AgentModel` interface: Bedrock Converse model (cache, retries, quote check, budget) and an offline stub |
 | `rules.py` | Every deterministic rule, versioned by `RULES_VERSION` |
 | `analytics.py` | Hard links, grouping blocks, merging the two orderings, snapshot features, coverage, the reading payload |
-| `graph.py` | The LangGraph graph and the source subgraphs |
+| `graph.py` | The LangGraph graph, the source subgraphs and the Fed macro branch |
 | `store.py` | SQLite: LLM cache, spend ledger, snapshot history |
 | `cli.py` | Runs one or more cutoffs (oldest first) and writes output files |
 
 ## 4. What the agents measure
 
-Each eligible (document, symbol) pair is routed to the subgraph for its `source_type`.
+Each eligible (document, symbol) pair is routed to a subgraph by `rules.route`: its
+`source_type`, except transcripts, which go to `transcript_prepared` or `transcript_qa` by
+`section` (or the ID suffix `:prepared-n` / `:qa-n` when the field is absent). Fed
+documents always go to the `fed` subgraph as symbol `FED`, whatever `--symbols` says.
 There, each feature specialist runs in parallel with a prompt written for that kind of
 text. The `validate` node then checks every quote, attaches deterministic fields and
 emits one **measurement**.
 
 | Feature specialist | Labels | Runs on |
 | --- | --- | --- |
-| `event` | `event_type` (earnings, guidance, m_and_a, legal_regulatory, analyst, product, macro, other), `direction` (positive, negative, mixed, neutral), `magnitude` (small, medium, large: the size stated in the text), `orientation` (reported, forward_looking, none) | news, filing, social |
-| `fact` | `claim_status` (confirmed_fact, attributed_report, rumor, opinion), `hedging` (none, some, heavy) | news, filing, social |
+| `event` | `event_type` (earnings, guidance, m_and_a, legal_regulatory, analyst, product, macro, other), `direction` (positive, negative, mixed, neutral), `magnitude` (small, medium, large: the size stated in the text), `orientation` (reported, forward_looking, none) | news, filing, social, transcripts |
+| `fact` | `claim_status` (confirmed_fact, attributed_report, rumor, opinion), `hedging` (none, some, heavy) | news, filing, social, transcripts |
 | `crowd` | `emotion` (fear, greed, hype, anger, optimism, neutral, mixed), `intensity` (low, medium, high), `sarcasm` (true/false) | news (tone of coverage), social |
-| `relevance` | `relevance` (primary, secondary, mention), `stance` (bullish, bearish, neutral, mixed) | news, filing, social |
+| `relevance` | `relevance` (primary, secondary, mention, peer: mainly about a competitor or the sector, roundup: a market wrap), `stance` (bullish, bearish, neutral, mixed) | news, filing, social, transcripts |
 | `integrity` | `manipulation` (none, instructions_to_ai, promotion_spam). The quote is only required when flagged. An author's own opinion, hype and emojis count as `none`. | news, social |
+| `management` | `tone` (confident, cautious, defensive), `guidance` (raised, maintained, lowered, none) | transcript prepared remarks |
+| `qa_pressure` | `skepticism` (low, medium, high), `topic` (margins, growth, guidance, costs, competition, capital_return, regulation, ai, other) | transcript Q&A |
+| `policy_stance` | `stance` (hawkish, dovish, neutral, mixed), `magnitude` | Fed |
+| `policy_focus` | `focus` (inflation, labor, growth, financial_conditions, balance_sheet, other) | Fed |
+| `policy_guidance` | `path` (easing, holding, tightening, unclear), `certainty` (low, medium, high) | Fed |
 
 Every specialist except `integrity` always returns a `quote`. Deterministic fields added by `validate`:
-`credibility` (official, established_news, other_news, social), `tone`, `flags`, the
-text hash, availability time, `engagement` and the model and prompt versions.
+`credibility` (official, company, established_news, other_news, social), `section` for
+transcripts, `tone`, `flags`, the text hash, availability time, `engagement` and the model
+and prompt versions. Fed documents become **macro measurements** instead, with the
+document `kind` (statement, presconf, minutes) and `stance_score` (hawkish +, dovish −, ×
+magnitude).
 
-## 5. Deterministic rules (`rules.py`, `rules-4`)
+## 5. Deterministic rules (`rules.py`, `rules-5`)
 
 | Rule | Value | Used for |
 | --- | --- | --- |
 | `DIRECTION_SIGN`, `MAGNITUDE_WEIGHT` | sign × weight (small 1/3, medium 2/3, large 1) | `tone` of a measurement, in [-1, 1] |
-| `EXCLUDED_RELEVANCE` | `mention` | Passing mentions are counted, not scored |
+| `EXCLUDED_RELEVANCE` | `mention`, `peer`, `roundup` | Passing mentions, peer stories and market roundups are counted, not scored |
 | `INJECTION_PATTERNS` | "ignore previous instructions", "rate X as" and similar | Flags `prompt_injection` on obvious wording, alongside the integrity agent |
 | `MANIPULATION_FLAGS` | `instructions_to_ai` → `prompt_injection`; `promotion_spam` → `promotion_spam` | Turns integrity labels into flags (combined with the regex) |
 | `EXCLUDING_FLAGS` | `prompt_injection` only | Excluded documents are counted, not scored. A spam flag is counted but the document stays scored, so a false spam flag can't delete crowd data. |
 | `ESTABLISHED_NEWS_SOURCES` | wire services and major outlets | `credibility` tier |
 | `INTENSITY_SCORE` | low 1/3, medium 2/3, high 1 | Crowd intensity mean |
-| `FACTUAL_CLAIMS`, `FACTUAL_SOURCE_TYPES` | `confirmed_fact` from news or filings; filings always | Fact side of the fact-vs-perception gap. Social posts are never factual. |
+| `FACTUAL_CLAIMS`, `FACTUAL_SOURCE_TYPES` | `confirmed_fact` from news or transcript prepared remarks; filings always | Fact side of the fact-vs-perception gap. Social posts and transcript Q&A are never factual. |
+| `MANAGEMENT_TONE_SCORE`, `SKEPTICISM_SCORE` | confident 1, cautious 0, defensive −1; skepticism low 0, medium 0.5, high 1 | `management_tone_mean`, `qa_pressure_mean`. Uncalibrated assumptions. |
+| `STANCE_SIGN`, `CERTAINTY_SCORE` | hawkish +1, dovish −1, neutral and mixed 0 (× `MAGNITUDE_WEIGHT`); certainty 1/3, 2/3, 1 | Fed `stance_score`, `stance_balance`, `guidance_certainty_mean` |
+| `FED_SYMBOL` | `FED` | The macro branch's symbol; never treated as a stock |
 | `DIVERGENCE_THRESHOLD` | 0.5 | Flags the gap as divergent |
 | `LOW_AGREEMENT` | 2/3 | A label whose majority is shared by fewer of the repeated samples counts as low agreement (`low_agreement_share`) |
 | `AGENT_TEXT_CHARS` | 6,000 | Agents read the first this-many characters of a document, and quotes are checked against that excerpt. Full text is stored; collectors split long texts (transcripts, minutes) into sections this size. |
 | `GROUP_TEXT_CHARS` | 1,500 | Characters of each document the grouping agent sees |
 | `GROUP_MAX_DOCUMENTS` | 25 | Cost guard only: above this many documents per stock, documents are split into blocks sharing a distinctive token before grouping |
-| `EXPECTED_SOURCES` | per event type, e.g. earnings: filing, news, social | Source breadth |
+| `EXPECTED_SOURCES` | per event type, e.g. earnings: filing, news, social, transcript | Source breadth |
 | `SUFFICIENCY` | ≥ 3 documents; known-event coverage, story coverage and breadth ≥ 0.5 | The sufficiency flag. **Uncalibrated assumptions**, chosen in advance, not fitted. |
 
 Change any value, and bump `RULES_VERSION`. Snapshot history only compares snapshots
@@ -173,7 +200,7 @@ twice, with the two texts in swapped positions. Disagreement gives `uncertain`.
 | Source breadth | Per story, the share of `EXPECTED_SOURCES` present, averaged over stories |
 | Sufficiency | False if there are fewer than 3 documents or any measure that could be computed falls below 0.5. Reasons are listed. A measure that can't be computed neither passes nor fails. The thresholds are uncalibrated assumptions: tune them against the hand-labelled set or outcomes, and bump `RULES_VERSION` when they change. |
 
-## 7. Snapshot output (`agents-3`)
+## 7. Snapshot output (`agents-4`)
 
 One snapshot per requested symbol and cutoff, in `snapshots.jsonl`:
 
@@ -181,12 +208,16 @@ One snapshot per requested symbol and cutoff, in `snapshots.jsonl`:
 | --- | --- |
 | `schema_version`, `symbol`, `as_of`, `window_hours`, `model` | Identity of the snapshot |
 | `document_count`, `mention_only_count`, `flagged_count`, `promotion_flagged_count`, `story_count` | Scored documents, passing mentions, documents excluded for prompt injection, scored documents flagged as promotion spam, stories |
+| `peer_count`, `roundup_count`, `off_target_news_share` | Documents judged to be mainly about a peer, or market roundups (counted, not scored), and the share of this stock's news that isn't primary or secondary: a measure of how noisy the vendor's ticker tags are |
 | `tone_mean`, `tone_std` | Mean and spread of measurement tone (scored documents) |
 | `event_type_counts`, `event_type_tone` | Count and mean tone per event type: the buckets the weighing model learns from |
 | `claim_status_shares`, `heavy_hedging_share` | How factual and how hedged the coverage is |
 | `social_document_count`, `social_engagement` | Retail attention |
 | `crowd_emotion_counts`, `crowd_intensity_mean`, `sarcasm_share`, `stance_agreement` | Crowd mood (social posts). Agreement is the share holding the majority stance. |
-| `factual_tone`, `perceived_tone`, `fact_perception_gap`, `fact_perception_divergent` | Fact vs perception: factual = filings and confirmed facts from news; perceived = everything else |
+| `transcript_document_count`, `management_tone_counts`, `management_guidance_counts`, `management_tone_mean` | Earnings-call sections scored, and how management presented the business in prepared remarks |
+| `qa_pressure_mean`, `qa_topic_counts` | How hard analysts pushed in Q&A (0 low to 1 high), and on which topics |
+| `retail_news_gap` | Social tone minus news tone; empty unless both exist |
+| `factual_tone`, `perceived_tone`, `fact_perception_gap`, `fact_perception_divergent` | Fact vs perception: factual = filings and confirmed facts from news and prepared remarks; perceived = everything else |
 | `previous_as_of`, `tone_change`, `document_count_change`, `attention_change`, `new_event_types` | Change against the latest earlier snapshot computed the same way. Empty when there is none. |
 | `coverage` | The coverage measures above: `known_events_in_window`, `known_event_coverage`, `observed_stories`, `estimated_total_stories`, `estimated_total_low`, `estimated_total_high`, `story_coverage_estimate`, `source_breadth`, `sufficient`, `insufficient_reasons`, `rules_version` |
 | `replay_share` | Share of this stock's measurements from `replay` documents (fetched later for a past window, `observed_at = published_at`). Above 0, the snapshot demonstrates the system but is not backtest evidence ([ADR 0016](decisions/0016-replay-data-and-storage-split.md)). |
@@ -196,8 +227,22 @@ One snapshot per requested symbol and cutoff, in `snapshots.jsonl`:
 | `reading`, `reading_order_stable` | The reading agent's `direction`, `confidence` and `key_driver_story_ids`. It sees numbers and labels only, never text. It is withheld (empty) when two orderings disagree. |
 
 The run also writes `measurements.jsonl`, `groupings.jsonl`, `stories.jsonl` and
-`relations.jsonl`, so every
-snapshot can be traced to its documents and quotes.
+`relations.jsonl`, so every snapshot can be traced to its documents and quotes.
+
+**Macro snapshot (`macro-1`)**, in `macro_snapshots.jsonl` when Fed documents are in the
+window, traced to `macro_measurements.jsonl`. It describes what the Fed's own texts say,
+and is deliberately not mapped onto stocks (how a Fed stance affects a stock is a research
+question, see [later-etfs-and-macro.md](later-etfs-and-macro.md)):
+
+| Field | Meaning |
+| --- | --- |
+| `schema_version`, `symbol` (`FED`), `as_of`, `window_hours`, `model`, `rules_version` | Identity |
+| `document_count`, `meetings` | Fed sections measured, and the FOMC meeting event IDs they belong to |
+| `stance_counts`, `stance_balance` | Stance labels, and their mean score in [−1, 1] (hawkish +) |
+| `stance_balance_by_kind`, `statement_presser_gap` | The balance per document kind, and press conference minus statement: did the Chair sound more hawkish or more dovish than the Committee's statement? |
+| `focus_counts`, `guidance_counts`, `guidance_certainty_mean` | Main concern, the signalled path and how firmly it is signalled |
+| `previous_as_of`, `stance_change` | Change against the latest earlier macro snapshot computed the same way |
+| `replay_share`, `label_agreement_mean`, `quarantined_count` | As for stock snapshots |
 
 ## 8. Models, samples, cost and storage
 
@@ -272,8 +317,8 @@ run retirement. Each source runs on its own, never inside scoring. What each one
 where it is stored and how its timestamps are set is in
 **[data-provenance.md](data-provenance.md)**; the policy is
 [ADR 0016](decisions/0016-replay-data-and-storage-split.md). `fed` and `transcript`
-documents are stored but skipped by the router until their subgraphs exist
-([roadmap, P2](roadmap.md#proof-of-concept-stage-now)).
+documents have their own subgraphs since `agents-v4`
+([ADR 0018](decisions/0018-fed-and-transcript-subgraphs.md)).
 
 ## 10. Testing
 
@@ -305,8 +350,10 @@ documents are stored but skipped by the router until their subgraphs exist
 - Injection detection is a pattern list: it catches the obvious cases, not adversarial ones.
 - `magnitude` relies on the model following a size rubric. Check it against hand labels.
 - The real corpus (SEC, Fed, news, transcripts) is replay data: it demonstrates the system
-  but isn't backtest evidence. It isn't scored yet, and the Fed and transcript subgraphs,
-  EDMP loading and the weighing harness are not built yet.
+  but isn't backtest evidence. EDMP loading and the weighing harness are not built yet.
+- The management, Q&A-pressure and Fed scales are uncalibrated assumptions, and the
+  agents read each 6,000-character section on its own, so an answer split across two Q&A
+  sections is judged in pieces.
 - Finnhub tags every ticker a story mentions, so roundups and peer stories reach a stock;
   the relevance agent has to sort them out.
 - About 44% of news articles couldn't be extracted and are headline + summary only.

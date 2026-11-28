@@ -18,12 +18,14 @@ from .schemas import (
     Coverage,
     GroupingDecision,
     HardLink,
+    MacroMeasurement,
+    MacroSnapshot,
     Measurement,
     Relation,
     Story,
 )
 
-PROFESSIONAL_SOURCES = {"news", "filing"}
+PROFESSIONAL_SOURCES = {"news", "filing", "transcript"}
 
 
 def _r(value: float | None) -> float | None:
@@ -285,10 +287,11 @@ def snapshot(
     for m in mine:
         by_type.setdefault(m.event.event_type, []).append(m.tone)
 
-    factual = [m.tone for m in mine if rules.is_factual(m.source_type, m.fact.claim_status)]
-    perceived = [
-        m.tone for m in mine if not rules.is_factual(m.source_type, m.fact.claim_status)
-    ]
+    def factual_m(m):
+        return rules.is_factual(m.source_type, m.fact.claim_status, m.section)
+
+    factual = [m.tone for m in mine if factual_m(m)]
+    perceived = [m.tone for m in mine if not factual_m(m)]
     factual_tone = mean(factual) if factual else None
     perceived_tone = mean(perceived) if perceived else None
     gap = perceived_tone - factual_tone if factual and perceived else None
@@ -304,17 +307,25 @@ def snapshot(
     tone_mean = mean(tones) if tones else None
     engagement = sum(m.engagement or 0 for m in social)
 
+    unflagged = [m for m in all_mine if not set(m.flags) & rules.EXCLUDING_FLAGS]
+    news_all = [m for m in unflagged if m.source_type == "news"]
+    transcripts = [m for m in mine if m.source_type == "transcript"]
+    management = [m.management for m in transcripts if m.management is not None]
+    pressure = [m.qa_pressure for m in transcripts if m.qa_pressure is not None]
+    news_tones = [m.tone for m in mine if m.source_type == "news"]
+    social_tones = [m.tone for m in social]
+
     return AgentSnapshot(
         symbol=symbol,
         as_of=as_of,
         window_hours=window_hours,
         model=model,
         document_count=len(mine),
-        mention_only_count=len([
-            m for m in all_mine
-            if not set(m.flags) & rules.EXCLUDING_FLAGS
-            and m.relevance.relevance in rules.EXCLUDED_RELEVANCE
-        ]),
+        mention_only_count=len([m for m in unflagged if m.relevance.relevance == "mention"]),
+        peer_count=len([m for m in unflagged if m.relevance.relevance == "peer"]),
+        roundup_count=len([m for m in unflagged if m.relevance.relevance == "roundup"]),
+        off_target_news_share=_share(
+            news_all, lambda m: m.relevance.relevance in rules.EXCLUDED_RELEVANCE),
         flagged_count=len([m for m in all_mine if set(m.flags) & rules.EXCLUDING_FLAGS]),
         promotion_flagged_count=len([m for m in mine if "promotion_spam" in m.flags]),
         story_count=len([s for s in stories if s.symbol == symbol]),
@@ -335,6 +346,16 @@ def snapshot(
         else None,
         sarcasm_share=_share(crowd, lambda c: c.sarcasm),
         stance_agreement=_r(max(stances.values()) / len(social)) if social else None,
+        transcript_document_count=len(transcripts),
+        management_tone_counts=dict(sorted(Counter(x.tone for x in management).items())),
+        management_guidance_counts=dict(sorted(Counter(x.guidance for x in management).items())),
+        management_tone_mean=_r(mean(rules.MANAGEMENT_TONE_SCORE[x.tone] for x in management))
+        if management else None,
+        qa_pressure_mean=_r(mean(rules.SKEPTICISM_SCORE[x.skepticism] for x in pressure))
+        if pressure else None,
+        qa_topic_counts=dict(sorted(Counter(x.topic for x in pressure).items())),
+        retail_news_gap=_r(mean(social_tones) - mean(news_tones))
+        if social_tones and news_tones else None,
         factual_tone=_r(factual_tone),
         perceived_tone=_r(perceived_tone),
         fact_perception_gap=_r(gap),
@@ -385,7 +406,9 @@ def reading_payload(
     fields = (
         "document_count", "tone_mean", "tone_std", "event_type_counts", "claim_status_shares",
         "social_document_count", "crowd_emotion_counts", "stance_agreement", "factual_tone",
-        "perceived_tone", "fact_perception_gap", "tone_change",
+        "perceived_tone", "fact_perception_gap", "tone_change", "transcript_document_count",
+        "management_tone_counts", "management_guidance_counts", "qa_pressure_mean",
+        "qa_topic_counts", "retail_news_gap",
     )
     return {
         "snapshot": {f: getattr(snap, f) for f in fields},
@@ -395,3 +418,56 @@ def reading_payload(
         ),
         "stories": items,
     }
+
+
+# --- Macro (Fed) snapshot ------------------------------------------------------------
+
+
+def macro_snapshot(
+    symbol: str,
+    as_of: datetime,
+    window_hours: int,
+    model: str,
+    measurements: list[MacroMeasurement],
+    history: list[MacroSnapshot],
+) -> MacroSnapshot:
+    """What the Fed's own texts in the window say. Not mapped onto any stock."""
+    mine = [m for m in measurements if m.symbol == symbol]
+    scores = [m.stance_score for m in mine]
+    by_kind: dict[str, list[float]] = {}
+    for m in mine:
+        by_kind.setdefault(m.kind, []).append(m.stance_score)
+    kind_balance = {k: _r(mean(v)) for k, v in sorted(by_kind.items())}
+    balance = mean(scores) if scores else None
+    previous = max(
+        (h for h in history if h.symbol == symbol and h.as_of < as_of),
+        key=lambda h: h.as_of,
+        default=None,
+    )
+    return MacroSnapshot(
+        symbol=symbol,
+        as_of=as_of,
+        window_hours=window_hours,
+        model=model,
+        document_count=len(mine),
+        meetings=sorted({e for m in mine for e in m.event_ids}),
+        stance_counts=dict(sorted(Counter(m.policy_stance.stance for m in mine).items())),
+        stance_balance=_r(balance),
+        stance_balance_by_kind=kind_balance,
+        # The Chair's words minus the Committee's statement: does the press conference
+        # sound more hawkish (+) or more dovish (-) than the statement?
+        statement_presser_gap=_r(kind_balance["presconf"] - kind_balance["statement"])
+        if "presconf" in kind_balance and "statement" in kind_balance else None,
+        focus_counts=dict(sorted(Counter(m.policy_focus.focus for m in mine).items())),
+        guidance_counts=dict(sorted(Counter(m.policy_guidance.path for m in mine).items())),
+        guidance_certainty_mean=_r(mean(rules.CERTAINTY_SCORE[m.policy_guidance.certainty]
+                                        for m in mine)) if mine else None,
+        previous_as_of=previous.as_of if previous else None,
+        stance_change=_r(balance - previous.stance_balance)
+        if previous and balance is not None and previous.stance_balance is not None else None,
+        replay_share=_share(mine, lambda m: m.collection == "replay"),
+        label_agreement_mean=_r(mean(v for m in mine for v in m.agreement.values()))
+        if any(m.agreement for m in mine) else None,
+        quarantined_count=0,  # set by the graph's finalize step
+        rules_version=rules.RULES_VERSION,
+    )

@@ -104,10 +104,10 @@ def main(argv: list[str] | None = None) -> None:
 
     # Oldest first, so each snapshot's change-over-time can read the previous one.
     for as_of in cutoffs:
-        history = store.history(
-            before=as_of, window_hours=args.window_hours, model=model_name,
-            rules_version=RULES_VERSION, prompt_version=PROMPT_VERSION,
-        )
+        like_for_like = dict(before=as_of, window_hours=args.window_hours, model=model_name,
+                             rules_version=RULES_VERSION, prompt_version=PROMPT_VERSION)
+        history = store.history(**like_for_like)
+        macro_history = store.macro_history(**like_for_like)
         try:
             result = graph.invoke(
                 {
@@ -117,6 +117,7 @@ def main(argv: list[str] | None = None) -> None:
                     "window_hours": args.window_hours,
                     "symbols": args.symbols,
                     "history": history,
+                    "macro_history": macro_history,
                 },
                 config={"max_concurrency": args.max_concurrency},
             )
@@ -133,13 +134,20 @@ def main(argv: list[str] | None = None) -> None:
         _write_jsonl(out / "stories.jsonl", result["stories"])
         _write_jsonl(out / "relations.jsonl", relations)
         _write_jsonl(out / "snapshots.jsonl", result["results"])
+        macro_measurements = sorted(result.get("macro_measurements", []),
+                                    key=lambda m: m.document_id)
+        _write_jsonl(out / "macro_measurements.jsonl", macro_measurements)
+        _write_jsonl(out / "macro_snapshots.jsonl", result.get("macro_snapshots", []))
         quarantined = sorted(result.get("quarantined", []),
                              key=lambda q: (q.symbol, q.stage, q.document_ids))
         _write_jsonl(out / "quarantine.jsonl", quarantined)
         for snap in result["results"]:
             store.save_snapshot(snap, PROMPT_VERSION)
+        for snap in result.get("macro_snapshots", []):
+            store.save_macro_snapshot(snap, PROMPT_VERSION)
         print(
             f"{as_of.isoformat()}: {len(measurements)} measurements, "
+            f"{len(macro_measurements)} Fed measurements, "
             f"{len(result['stories'])} stories, {len(result['results'])} snapshots, "
             f"{len(quarantined)} quarantined -> {out}"
         )

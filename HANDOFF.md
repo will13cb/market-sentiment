@@ -14,33 +14,17 @@ order checks, quarantine counts. Model: GPT-OSS-120B on AWS Bedrock
 (about $0.23 spent so far, in `data/store.sqlite`). Later: load snapshots into the owner's
 EDMP Postgres project (`will13cb/edmp_engine`).
 
-## Done (all on `main`, CI green)
+## Done
 
-- Agent graph: source subgraphs (news, filing, social) with event, fact, crowd, relevance
-  and integrity specialists; grouping agent; relation agent; reading agent; deterministic
-  analytics; SQLite cache, spend ledger and history (`src/market_sentiment/`).
-- Collectors, ingestion only and separate from scoring
-  (`src/market_sentiment/collect/`): `windows`, `edgar`, `fed`, `news` (Finnhub plus full
-  article text), `transcripts` (Motley Fool), `forum` (Arctic Shift), `retire`. GitHub
-  workflow `collect` runs one per dispatch; `collect-edgar` runs on a schedule.
-- `market-sentiment-archive pull --out data/archive` brings S3 and the `archive` branch
-  here.
-- Collected so far: 58 filings, 58 Fed sections, 299 news articles (168 full text), 20
-  transcripts.
-- Last commit fixed: transcript extraction (parser `fool-2`), TSLA/XOM earnings windows,
-  and added run retirement.
-
-## Waiting on the owner (Actions → collect, in order)
-
-1. `windows`. **The new XOM CIK 2115436 is unverified**; if SEC returns 404, set
-   `earnings_dates` for XOM in `config/universe.json` instead (supported).
-2. `retire`: source `transcripts`, runs `20261128T181240Z`, reason
-   `parser fool-1 kept site navigation and summary`.
-3. `transcripts`.
-4. `news` with tickers `TSLA XOM`.
-5. `edgar-backfill`.
-
-Then pull again and check: transcripts should have `prepared-*` and `qa-*` sections.
+- Agent graph with **six subgraphs**: news, filing, social, transcript_prepared,
+  transcript_qa, and fed (a macro branch producing a separate `FED` macro snapshot).
+  Prompts agents-v4, rules rules-5, snapshot agents-4, macro-1 (ADR 0018).
+- Collectors (ingestion only): windows, edgar, fed, news (+ text cleaner `clean-1`,
+  `news-reclean`), transcripts (Fool list, local folder, or S3 `inbox/transcripts/`),
+  forum, retire. `market-sentiment-archive pull` brings S3 and the archive branch here.
+- Corpus: 10 stocks x 2 earnings windows (TSLA/XOM fixed), 4 FOMC meetings; about 70
+  filing docs, 58 Fed sections, 344 news, 22 transcripts (2 from company IR files).
+- 81 offline tests, docs check clean. Live runs so far only on the synthetic set ($0.23).
 
 ## Next work, in order
 

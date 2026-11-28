@@ -15,13 +15,14 @@ decision changes, add a new record that supersedes the old one, and update
 | 0007 | [Ask order-sensitive questions in both orders](0007-ask-order-sensitive-questions-both-ways.md) | accepted, refined by 0013 |
 | 0008 | [Coverage measures and a sufficiency flag](0008-coverage-and-sufficiency.md) | accepted |
 | 0009 | [Accept near-verbatim quotes](0009-near-verbatim-quote-check.md) | accepted |
-| 0010 | [Flag prompt injection; social posts are never factual](0010-flag-injection-social-not-factual.md) | accepted, amended by 0012 |
+| 0010 | [Flag prompt injection; social posts are never factual](0010-flag-injection-social-not-factual.md) | accepted, amended by 0012 and 0018 |
 | 0011 | [Story linking: code proposes, the LLM decides, code clusters](0011-llm-judged-story-linking.md) | superseded by 0012 |
 | 0012 | [Grouping agent for stories; integrity specialist](0012-grouping-agent-and-integrity-specialist.md) | accepted |
 | 0013 | [Repeated samples, temperature 0, and order effect vs noise](0013-repeated-samples-and-temperature.md) | accepted |
 | 0014 | [Quarantine a failing step instead of stopping the run](0014-quarantine-policy.md) | accepted |
 | 0015 | [EDGAR 8-K collector, append-only archive branch, GitHub Actions schedule](0015-edgar-collector-and-archive.md) | accepted |
 | 0016 | [Replay data for past windows; public archive branch vs private S3](0016-replay-data-and-storage-split.md) | accepted |
+| 0018 | [Fed and transcript subgraphs; peer and roundup relevance](0018-fed-and-transcript-subgraphs.md) | accepted; amends 0010's scoring scope |
 
 Template for a new record: copy any file, set the next number, and fill in **Status**
 (proposed, accepted, superseded by NNNN), **Date**, **Context**, **Decision** and

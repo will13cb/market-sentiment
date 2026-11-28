@@ -119,6 +119,18 @@ ingestion on purpose: deciding what a document is about is an agent's job (the r
 specialist), and the share of such documents is itself a measure of how noisy the vendor's
 tagging is. First corpus: 168 of 299 articles with full text, 131 headline + summary.
 
+**Cleaning before anything reads it** (`collect/clean.py`, `clean-1`). Agents read the
+stored text, so it has to be the article and nothing else. Extraction keeps page furniture,
+and some "articles" are teasers for another page. The cleaner removes boilerplate lines
+(sponsor disclosures, "Contact … for corrections", privacy and sign-in links, bylines with
+"min read", the repeated headline) and treats teaser and paywall stubs ("Continue
+Reading", "Keep reading this article with Yahoo Finance Plus") as headline + Finnhub
+summary, `text_kind: "summary"`. On the first corpus it turned 28 stubs into summaries
+and removed boilerplate from 114 articles. Stored news is re-cleaned without refetching
+by `news-reclean`, which writes a new run from the stored text and Finnhub items and
+retires the old runs. Whether a clean article is really about the stock is not the
+cleaner's job: the relevance agent labels roundups and peer stories.
+
 **Summary-only articles: kept, not re-ingested.** In the first corpus (2026-11-28), 131 of
 299 articles (44%) could only be stored as headline + Finnhub summary:
 

@@ -13,8 +13,7 @@ from .models import EventType
 
 Quote = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=400)]
 
-SourceType = Literal["news", "filing", "social"]
-Feature = Literal["event", "fact", "crowd", "relevance"]
+SourceType = Literal["news", "filing", "social", "transcript", "fed"]
 
 
 class _Strict(BaseModel):
@@ -46,7 +45,9 @@ class CrowdFeatures(_Strict):
 
 
 class RelevanceFeatures(_Strict):
-    relevance: Literal["primary", "secondary", "mention"]
+    # "peer": mainly about a competitor or the sector; "roundup": a market wrap or list of
+    # movers. Both, like "mention", are counted but not scored for this stock.
+    relevance: Literal["primary", "secondary", "mention", "peer", "roundup"]
     stance: Literal["bullish", "bearish", "neutral", "mixed"]
     quote: Quote
 
@@ -65,21 +66,70 @@ class IntegrityFeatures(_Strict):
         return self
 
 
+class ManagementFeatures(_Strict):
+    """Earnings-call prepared remarks: how management presents the business."""
+
+    tone: Literal["confident", "cautious", "defensive"]
+    guidance: Literal["raised", "maintained", "lowered", "none"]
+    quote: Quote
+
+
+class QAPressureFeatures(_Strict):
+    """Earnings-call Q&A: how hard analysts push, and on what."""
+
+    skepticism: Literal["low", "medium", "high"]
+    topic: Literal["margins", "growth", "guidance", "costs", "competition", "capital_return",
+                   "regulation", "ai", "other"]
+    quote: Quote
+
+
+class PolicyStanceFeatures(_Strict):
+    """Fed text: the monetary-policy stance it expresses."""
+
+    stance: Literal["hawkish", "dovish", "neutral", "mixed"]
+    magnitude: Literal["small", "medium", "large"]
+    quote: Quote
+
+
+class PolicyFocusFeatures(_Strict):
+    focus: Literal["inflation", "labor", "growth", "financial_conditions", "balance_sheet",
+                   "other"]
+    quote: Quote
+
+
+class PolicyGuidanceFeatures(_Strict):
+    path: Literal["easing", "holding", "tightening", "unclear"]
+    certainty: Literal["low", "medium", "high"]
+    quote: Quote
+
+
 FEATURE_MODELS: dict[str, type[_Strict]] = {
     "event": EventFeatures,
     "fact": FactFeatures,
     "crowd": CrowdFeatures,
     "relevance": RelevanceFeatures,
     "integrity": IntegrityFeatures,
+    "management": ManagementFeatures,
+    "qa_pressure": QAPressureFeatures,
+    "policy_stance": PolicyStanceFeatures,
+    "policy_focus": PolicyFocusFeatures,
+    "policy_guidance": PolicyGuidanceFeatures,
 }
 
-# Source type -> feature specialists inside that source's subgraph. Filings have no
-# crowd emotion to measure; news gets it as "tone of coverage".
+# Subgraph -> its feature specialists. A document goes to one subgraph (rules.route):
+# its source type, except transcripts, which split into prepared remarks and Q&A.
+# Filings have no crowd emotion to measure; news gets it as "tone of coverage".
 SOURCE_FEATURES: dict[str, tuple[str, ...]] = {
     "news": ("event", "fact", "crowd", "relevance", "integrity"),
     "filing": ("event", "fact", "relevance"),
     "social": ("event", "fact", "crowd", "relevance", "integrity"),
+    "transcript_prepared": ("event", "fact", "relevance", "management"),
+    "transcript_qa": ("event", "fact", "relevance", "qa_pressure"),
+    "fed": ("policy_stance", "policy_focus", "policy_guidance"),
 }
+# Subgraphs whose documents describe the economy, not one stock: they produce macro
+# measurements and a separate macro snapshot, and skip stories and relations.
+MACRO_SUBGRAPHS = {"fed"}
 
 
 class RelationLabel(_Strict):
@@ -108,7 +158,8 @@ class Measurement(_Strict):
     symbol: str
     source: str
     source_type: SourceType
-    credibility: Literal["official", "established_news", "other_news", "social"]
+    section: Literal["prepared", "qa"] | None = None
+    credibility: Literal["official", "company", "established_news", "other_news", "social"]
     available_at: datetime
     text_sha256: str
     event_ids: list[str]
@@ -123,10 +174,57 @@ class Measurement(_Strict):
     crowd: CrowdFeatures | None
     integrity: IntegrityFeatures | None
     relevance: RelevanceFeatures
+    management: ManagementFeatures | None = None
+    qa_pressure: QAPressureFeatures | None = None
     tone: float = Field(ge=-1, le=1)
     # Per label, the share of repeated samples that gave the majority answer, e.g.
     # {"event.direction": 0.67}. All 1.0 with one sample.
     agreement: dict[str, float] = Field(default_factory=dict)
+
+
+class MacroMeasurement(_Strict):
+    """Everything measured about one Fed document."""
+
+    document_id: str
+    symbol: str  # "FED"
+    kind: Literal["statement", "presconf", "minutes", "other"]
+    source: str
+    available_at: datetime
+    text_sha256: str
+    event_ids: list[str]
+    collection: Literal["live", "replay"] = "live"
+    model: str
+    prompt_version: str
+    policy_stance: PolicyStanceFeatures
+    policy_focus: PolicyFocusFeatures
+    policy_guidance: PolicyGuidanceFeatures
+    stance_score: float = Field(ge=-1, le=1)  # hawkish +, dovish -, x magnitude
+    agreement: dict[str, float] = Field(default_factory=dict)
+
+
+class MacroSnapshot(_Strict):
+    """The Fed at a cutoff: what its own texts in the window say. Not mapped to stocks."""
+
+    schema_version: Literal["macro-1"] = "macro-1"
+    symbol: str
+    as_of: datetime
+    window_hours: int
+    model: str
+    document_count: int
+    meetings: list[str]
+    stance_counts: dict[str, int]
+    stance_balance: float | None
+    stance_balance_by_kind: dict[str, float]
+    statement_presser_gap: float | None
+    focus_counts: dict[str, int]
+    guidance_counts: dict[str, int]
+    guidance_certainty_mean: float | None
+    previous_as_of: datetime | None
+    stance_change: float | None
+    replay_share: float | None
+    label_agreement_mean: float | None
+    quarantined_count: int
+    rules_version: str
 
 
 class HardLink(_Strict):
@@ -207,13 +305,16 @@ class Coverage(_Strict):
 
 
 class AgentSnapshot(_Strict):
-    schema_version: Literal["agents-3"] = "agents-3"
+    schema_version: Literal["agents-4"] = "agents-4"
     symbol: str
     as_of: datetime
     window_hours: int
     model: str
     document_count: int
     mention_only_count: int
+    peer_count: int
+    roundup_count: int
+    off_target_news_share: float | None
     flagged_count: int
     promotion_flagged_count: int
     story_count: int
@@ -229,6 +330,13 @@ class AgentSnapshot(_Strict):
     crowd_intensity_mean: float | None
     sarcasm_share: float | None
     stance_agreement: float | None
+    transcript_document_count: int
+    management_tone_counts: dict[str, int]
+    management_guidance_counts: dict[str, int]
+    management_tone_mean: float | None
+    qa_pressure_mean: float | None
+    qa_topic_counts: dict[str, int]
+    retail_news_gap: float | None
     factual_tone: float | None
     perceived_tone: float | None
     fact_perception_gap: float | None
