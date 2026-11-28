@@ -6,7 +6,7 @@ Standard library only, so it runs anywhere (CI, Claude Code hook, pre-commit).
     python scripts/check_docs.py --hook   # Claude Code PostToolUse hook (JSON on stdin)
 
 Automated checks cover facts that can be extracted from code: CLI flags and their
-choices, model fields, environment variables, and SQL objects. They cannot judge prose,
+choices, model fields, environment variables, SQL objects, and LangGraph node names. They cannot judge prose,
 so the hook also reminds Claude which docs mention the edited module.
 """
 
@@ -102,6 +102,14 @@ def problems() -> list[str]:
     text = doc_text()
     readme = (ROOT / "README.md").read_text()
     found = []
+
+    orchestration = ROOT / "docs" / "orchestration.md"
+    graph_source = (SRC / "graph.py").read_text()
+    nodes = re.findall(r"add_node\(\s*\"(\w+)\"", graph_source)
+    diagram = orchestration.read_text() if orchestration.exists() else ""
+    for node in nodes:
+        if not re.search(rf"\b{node}\b", diagram):
+            found.append(f"graph node '{node}' (graph.py) is missing from docs/orchestration.md")
 
     flags = cli_flags()
     for flag, choices in flags.items():

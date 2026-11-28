@@ -8,6 +8,7 @@ assumption. ETFs, rates and macro come later.
 
 | Page | What it covers |
 | --- | --- |
+| [orchestration.md](orchestration.md) | Diagrams of the LangGraph pipeline: nodes, shared state, injected scorers, outputs |
 | [inputs.md](inputs.md) | The kinds of input that carry stock sentiment, what each one means, how it maps onto this pipeline's document fields, and the timing traps |
 | [data-sources.md](data-sources.md) | Where to get each input: free and paid sources, timestamp quality, history depth, licensing |
 

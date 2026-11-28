@@ -19,6 +19,9 @@ flowchart LR
     E --> G[Optional EDMP PostgreSQL loader]
 ```
 
+Node-by-node diagrams of the LangGraph state are in
+[docs/orchestration.md](docs/orchestration.md).
+
 ## Run locally
 
 Python 3.11+:
