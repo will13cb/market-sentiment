@@ -10,6 +10,7 @@ assumption. ETFs, rates and macro come later; see
 | Page | What it covers |
 | --- | --- |
 | [design.md](design.md) | **Start here.** The living design document: principles, architecture, what the agents measure, deterministic rules, coverage, snapshot fields, cost, testing, limitations |
+| [roadmap.md](roadmap.md) | **What's next:** the phased plan (label reliability, honest data collection, volume, EDMP, weighing) and the decisions needed |
 | [decisions/](decisions/README.md) | Architecture Decision Records: why each design choice was made |
 | [orchestration.md](orchestration.md) | The LangGraph graph as compiled: subgraphs, fan-out, and what each node reads, writes and fails on |
 | [project-parts.md](project-parts.md) | The project's parts, what is built or planned, and how the confabulation research relates |

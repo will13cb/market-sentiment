@@ -1,6 +1,7 @@
 # Design
 
-**Living document.** It describes the system as it is now. Why each choice was made is
+**Living document.** It describes the system as it is now; what comes next is in
+[roadmap.md](roadmap.md). Why each choice was made is
 recorded in the [decision records](decisions/README.md); add a new record when a
 decision changes, and update this page to match.
 
