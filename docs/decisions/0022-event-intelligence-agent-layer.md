@@ -26,8 +26,13 @@ already said where autonomy belongs: outside the measurement, working on its out
   - **critic:** a reviewer that accepts the record or sends it back with issues, at most
     twice: a real loop in the LangGraph graph;
   - **taxonomy steward:** proposes new classes from unclassified events.
-- **Tool protocol.** One validated JSON action per step (`search`, `read`, `finish`).
-  - It works with any model and is testable offline with a scripted fake.
+- **Tool protocol.** Native tool calling (Bedrock Converse `toolConfig`) with three tools:
+  `search`, `read` and `finish`, whose input schema is the output model. A first version
+  asked for JSON actions as text; GPT-OSS answered with reasoning only, because it is
+  trained for native tool calls.
+  - A `finish` that fails validation or the code checks goes back to the agent as a tool
+    error, so it can correct itself.
+  - It is testable offline with a scripted fake and a stub.
   - It goes through the same model layer as the measurement workflow, so calls are
     cached, budgeted, traced and replayable.
   - No free-text reasoning is stored; only actions and tool results.
