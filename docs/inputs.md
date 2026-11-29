@@ -11,7 +11,7 @@ inputs to the scorer.
 
 ## 1. The document contract, field by field
 
-Each input line is one JSON object (see the main [README](../README.md#input-contract)).
+Each input line is one JSON object (the format is in [cli.md](cli.md#input-contract)).
 For stocks:
 
 | Field | Meaning | Stock-specific guidance |

@@ -154,10 +154,3 @@ Sources: [Reddit API pricing summary](https://data365.co/blog/reddit-api-pricing
 
 Use these to choose and pin a scorer *before* building features. Never tune prompts on
 backtest returns.
-
-## Already available: AFDR
-
-The [AFDR](https://github.com/will13cb/AFDR) project already collects documents with
-`published_ts`, `retrieved_at` and `ticker`, and maps directly onto this pipeline's input
-(see the main [README](../README.md#reuse-afdr)). For single stocks, its explicit `ticker`
-links are the simplest first input.

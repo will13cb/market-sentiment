@@ -124,7 +124,6 @@ Cost: a few dollars at k=3 on 150 documents across three models.
 | 2.3 | **Raw archive.** **Built:** append-only, public `archive` branch for SEC and Fed, private S3 for licensed text, corrections by retiring runs. | S | done |
 | 2.4 | **Scheduled collection.** **Built** for EDGAR (every 2 hours on weekdays). Other sources are run on demand. | S | a week of uninterrupted collection |
 | 2.5 | **Reddit.** **Built, optional:** Arctic Shift archive slices for the PoC windows (biased: deleted posts are missing). Live Reddit needs approved API access. | — | not run yet |
-| 2.6 | **AFDR adapter.** Map AFDR's `raw.documents` into the input contract if it already covers the stocks. | S | optional |
 
 ### Phase 3: Operate at real volume (after 1.4 and 2.4, M)
 

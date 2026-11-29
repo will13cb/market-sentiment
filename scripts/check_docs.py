@@ -68,7 +68,7 @@ def scoring_cli_defaults() -> dict[str, str]:
 
 
 def documented_defaults(readme: str) -> dict[str, str]:
-    """Rows of the README's scoring-CLI table (`| Option | Default | Meaning |`) whose
+    """Rows of the scoring-CLI table in docs/cli.md (`| Option | Default | Meaning |`) whose
     default is a backticked literal."""
     found, in_table = {}, False
     for line in readme.splitlines():
@@ -140,7 +140,7 @@ def env_vars() -> set[str]:
 
 def problems() -> list[str]:
     text = doc_text()
-    readme = (ROOT / "README.md").read_text()
+    reference = (ROOT / "docs" / "cli.md").read_text()  # the command reference
     design = (ROOT / "docs" / "design.md").read_text()
     inputs = (ROOT / "docs" / "inputs.md").read_text()
     orchestration = (ROOT / "docs" / "orchestration.md").read_text()
@@ -164,19 +164,20 @@ def problems() -> list[str]:
     for flag in sorted(documented_cli_flags(text) - flags.keys()):
         found.append(f"docs use {flag}, which no command-line tool defines")
     code_defaults = scoring_cli_defaults()
-    for flag, shown in documented_defaults(readme).items():
+    for flag, shown in documented_defaults(reference).items():
         if flag in code_defaults and code_defaults[flag] != shown.strip("$"):
-            found.append(f"README says {flag} defaults to {shown}; the code says "
+            found.append(f"docs/cli.md says {flag} defaults to {shown}; the code says "
                          f"{code_defaults[flag]}")
 
     for field in class_fields("models.py", "Document"):
-        if f"`{field}`" not in readme:
-            found.append(f"input field `{field}` (models.Document) missing from README")
+        if f"`{field}`" not in reference:
+            found.append(f"input field `{field}` (models.Document) missing from docs/cli.md")
         if f"`{field}`" not in inputs:
             found.append(f"input field `{field}` (models.Document) missing from docs/inputs.md")
     for field in class_fields("models.py", "KnownEvent"):
-        if f'"{field}"' not in readme and f"`{field}`" not in readme:
-            found.append(f"known-event field `{field}` (models.KnownEvent) missing from README")
+        if f'"{field}"' not in reference and f"`{field}`" not in reference:
+            found.append(f"known-event field `{field}` (models.KnownEvent) missing from "
+                         "docs/cli.md")
     for cls in ("AgentSnapshot", "Coverage"):
         for field in class_fields("schemas.py", cls):
             if f"`{field}`" not in design:

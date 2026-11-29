@@ -15,6 +15,7 @@ the proper treatment of ETFs and macro is in [later-etfs-and-macro.md](later-etf
 | [poc-report.md](poc-report.md) | **Proof-of-concept results:** the full real-corpus run (10 stocks, 49 cutoffs, $4.87): agreement, order checks, quarantines, news noise, earnings-call and Fed findings, EDMP, limits |
 | [design.md](design.md) | **Start here.** The living design document: principles, architecture, what the agents measure, deterministic rules, coverage, snapshot fields, cost, testing, limitations |
 | [roadmap.md](roadmap.md) | **What's next:** the proof-of-concept steps (Fed and transcript subgraphs, first real-text run, EDMP, write-up), then the longer phases (label reliability, volume, EDMP, weighing) |
+| [cli.md](cli.md) | **Command reference:** every command and option, the input contract, outputs, collection, the event agents, the EDMP load, point-in-time rules, validation |
 | [decisions/](decisions/README.md) | Architecture Decision Records: why each design choice was made |
 | [orchestration.md](orchestration.md) | The LangGraph graph as compiled: subgraphs, fan-out, and what each node reads, writes and fails on |
 | [project-parts.md](project-parts.md) | The project's parts with a drawing: what is built (measurement, event agents, EDMP connection, label check) and planned, and how the confabulation research relates |
