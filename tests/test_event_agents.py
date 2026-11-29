@@ -247,6 +247,16 @@ def test_find_returns_quotable_official_sentences_and_counts_them_as_read():
     assert t.find("999.9") == []
     both = t.find("114.5 billion revenue and 12 percent")  # numbers inside words, two at once
     assert {h["match"] for h in both} == {114.5, 12.0}
+    t.exclude_groups = {"sec:1"}  # the claim's own filing: its exhibits are left out
+    assert t.find("114.5") == []
+
+
+def test_parts_of_one_call_or_filing_are_one_source():
+    from market_sentiment.agents.tools import source_group
+    assert source_group("fool:AAPL:2026-11-02:prepared-4") == \
+        source_group("fool:AAPL:2026-11-02:qa-1") == "fool:AAPL:2026-11-02"
+    assert source_group("sec:0000320193-26-000024:ex-99-1") == "sec:0000320193-26-000024"
+    assert source_group("n1") == "n1"
 
 
 def test_a_verifier_that_does_not_finish_gives_unverified_not_not_found():

@@ -22,6 +22,16 @@ def tokens(text: str) -> list[str]:
     return _TOKEN.findall(text.lower())
 
 
+_PART = re.compile(r":(?:prepared|qa|part)-\d+$|:ex-[\w.-]+$")
+
+
+def source_group(document_id: str) -> str:
+    """The call or filing a document belongs to: segments of one earnings call
+    (`...:prepared-3`, `...:qa-2`) and the exhibits of one SEC filing (`sec:<acc>:ex-99-1`)
+    are one source, so one cannot independently confirm another."""
+    return _PART.sub("", document_id)
+
+
 class ArchiveTools:
     def __init__(self, documents: list[Document], symbol: str, as_of: datetime,
                  window_hours: int | None = None, official_any_age: bool = False):
@@ -41,6 +51,7 @@ class ArchiveTools:
         n = max(1, len(self.docs))
         self._idf = {t: math.log((n + 1) / (c + 0.5)) for t, c in df.items()}
         self.read_ids: set[str] = set()
+        self.exclude_groups: set[str] = set()  # sources `find` leaves out (a claim's own)
 
     def search(self, query: str, limit: int = 5) -> list[dict]:
         terms = tokens(query)
@@ -78,13 +89,15 @@ class ArchiveTools:
         tools) that match `text`. If it contains numbers, each number is matched in its
         written forms ("114.5" finds "$114.5 billion") and other words are ignored, up to
         FIND_LIMIT sentences per number; otherwise it is a phrase, up to FIND_LIMIT. Each
-        hit is quotable as is, and its document counts as read."""
+        hit is quotable as is, and its document counts as read. Documents from
+        `exclude_groups` (the claims' own calls and filings) are left out."""
         query = " ".join(str(text).split())
         numbers = list(dict.fromkeys(numbers_in(query)))
         targets = [(n, lambda s, n=n: value_in(n, s)) for n in numbers] or \
             [(query, lambda s: query.lower() in s.lower())]
         ordered = sorted(((i, d) for i, d in self.docs.items()
-                          if d.source_type in {"filing", "transcript"}),
+                          if d.source_type in {"filing", "transcript"}
+                          and source_group(i) not in self.exclude_groups),
                          key=lambda kv: (rules.available_at(kv[1]), kv[0]), reverse=True)
         hits = []
         for target, matches in targets:

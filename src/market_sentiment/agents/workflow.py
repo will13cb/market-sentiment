@@ -31,7 +31,7 @@ from langgraph.types import Send
 from ..llm import quote_in_text
 from . import loop
 from .schemas import EventRecord, Review, StewardAnswer, Verdict, VerifierOutput
-from .tools import ArchiveTools, value_in
+from .tools import ArchiveTools, source_group, value_in
 
 MAX_REVISIONS = 2
 TAXONOMY = Path(__file__).resolve().parents[3] / "config" / "event_taxonomy.json"
@@ -76,10 +76,11 @@ def check_verdicts(verdicts, record: EventRecord, tools: ArchiveTools) -> list[s
         if not v.document_id or not tools.is_official(v.document_id) \
                 or v.document_id not in tools.read_ids:
             problems.append(f"verdict {v.claim_index} must cite an official document you read")
-        elif v.claim_index < len(record.claims) \
-                and v.document_id == record.claims[v.claim_index].document_id:
-            problems.append(f"verdict {v.claim_index} cites the claim's own source; verify "
-                            "against a different official document, or say not_found")
+        elif v.claim_index < len(record.claims) and source_group(v.document_id) \
+                == source_group(record.claims[v.claim_index].document_id):
+            problems.append(f"verdict {v.claim_index} cites the claim's own source (another "
+                            "part of the same call or filing counts as the same source); "
+                            "cite a different document or say not_found")
         elif not v.quote or not quote_in_text(v.quote, tools.text(v.document_id)):
             problems.append(f"verdict {v.claim_index} quote not found in {v.document_id}")
         elif v.verdict == "supported" and v.claim_index < len(record.claims) \
@@ -124,8 +125,10 @@ def verifier_brief(symbol, record: EventRecord, official: list[dict] | None = No
         f"You are a verifier. Check each claim about {symbol} against official sources: SEC "
         "filings and earnings-call transcripts (source_type filing or transcript). Search, read "
         "Call find once with all the claims' numbers (e.g. \"114.5 57.6 47.9\") and compare "
-        "the sentences; read a whole document only if a sentence is ambiguous. Then call "
-        "finish with one "
+        "the sentences; read a whole document only if a sentence is ambiguous. find leaves "
+        "out the claims' own call or filing. A number with no matching sentence from "
+        "another document is not_found: say so rather than searching again (tables in "
+        "millions don't match). Then call finish with one "
         "verdict per claim: supported (an official "
         "source states the same value), contradicted (it states a different value for the "
         "same metric and the same period: a full-year figure does not contradict a quarterly "
@@ -197,6 +200,7 @@ def build_story_graph(model, documents, taxonomy, window_hours: int = 168):
         if not record.claims:
             return {"verdicts": []}
         tools = tools_for(state, official_any_age=True)
+        tools.exclude_groups = {source_group(c.document_id) for c in record.claims}
         issues = None
         if state.get("review") is not None and state["review"].verdict == "revise":
             issues = [i.model_dump() for i in state["review"].issues if i.problem == "bad_verdict"]
