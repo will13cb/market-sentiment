@@ -95,7 +95,7 @@ def test_unknown_symbols_stop_the_load_and_load_nothing(conn):
     assert conn.execute("SELECT count(*) FROM staging.assets").fetchone() == (2,)  # none created
     assert edmp.load(conn, [(stock("MSFT"), "agents-v4")], [(macro(), "agents-v4")],
                      macro_only=True) == {"macro_snapshots": 1, "stock_snapshots": 0,
-                                          "event_feature_rows": 0}
+                                          "event_feature_rows": 0, "etf_rows": 0}
 
 
 def test_stock_snapshots_join_their_asset_and_reload_is_idempotent(conn):
@@ -140,3 +140,18 @@ def test_event_features_join_their_asset(conn):
     assert rows == {"AAPL": 3, "SPY": None}
     with pytest.raises(ValueError, match="MSFT"):
         edmp.load(conn, [], [], events=[row | {"symbol": "MSFT"}], taxonomy_version="tax-1")
+
+
+def test_etf_rollup_joins_the_etf_without_stock_assets(conn):
+    from market_sentiment import etf
+    msft = stock("MSFT").model_copy(update={"tone_mean": -0.5, "qa_pressure_mean": None})
+    rows = etf.rollup([(stock("AAPL"), "agents-v4"), (msft, "agents-v4")],
+                      {"version": "map-t", "etfs": {"SPY": ["AAPL", "MSFT", "NVDA"]}})
+    assert edmp.load(conn, [(msft, "agents-v4")], [(macro(), "agents-v4")], etfs=rows,
+                     no_stocks=True)["etf_rows"] == 1  # MSFT isn't an EDMP asset: not loaded
+    edmp.pin(conn, "m", "rules-5", "agents-v4", 168)
+    got = dict((r[0], r[1:]) for r in conn.execute(
+        "SELECT symbol, etf_sentiment_tone_mean, etf_sentiment_covered, "
+        "etf_sentiment_coverage_share, fed_stance_balance "
+        "FROM analytics.v_training_dataset_with_etf_sentiment").fetchall())
+    assert got == {"SPY": (0.0, 2, 0.666667, 0.5), "AAPL": (None, None, None, 0.5)}

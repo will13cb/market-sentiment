@@ -1,6 +1,8 @@
 # Later: ETFs and macro
 
-Not built yet. The pipeline currently scores **individual stocks**. This page
+**A first, simple version is built:** a fixed equal-weighted ETF map ([edmp-inputs.md](edmp-inputs.md)). The rest of this page is the plan for doing it properly.
+
+The pipeline scores **individual stocks**. This page
 records the plan for ETF and macro sentiment, and the traps to avoid, so the
 stock-level design stays compatible with it.
 

@@ -1,0 +1,12 @@
+{
+  "version": "etf-map-1",
+  "description": "Which scored stocks stand for which EDMP ETF. Equal weights over the mapped stocks: a simplification (no point-in-time holdings or weights), so an ETF's sentiment is the mean of the covered mapped stocks, with the coverage share stored next to it. ETFs not listed (bonds, gold, dollar, utilities, industrials, small caps) get no stock sentiment; the Fed snapshot joins every ETF.",
+  "etfs": {
+    "XLK": ["AAPL", "MSFT", "NVDA"],
+    "XLE": ["XOM"],
+    "XLF": ["JPM"],
+    "XLV": ["UNH"],
+    "QQQ": ["AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA"],
+    "SPY": ["AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA", "JPM", "XOM", "UNH"]
+  }
+}

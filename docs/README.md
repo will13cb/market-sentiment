@@ -21,6 +21,7 @@ assumption. ETFs, rates and macro come later; see
 | [data-provenance.md](data-provenance.md) | **Where this project's data comes from:** the five sources, how each is fetched, where it is stored (public archive branch or private S3), and live vs replay timestamps |
 | [data-sources.md](data-sources.md) | The landscape of possible sources (free and paid, timestamp quality, history, licensing); what is actually used is in data-provenance.md |
 | [weighing.md](weighing.md) | Plan (not built): who weighs news importance, the nested tuning loop with a quant model, lockbox and trial log, and what to measure (IC, costs, stability) |
+| [edmp-inputs.md](edmp-inputs.md) | **What goes into EDMP:** Fed, ETF rollup, stock and event features; the ETF map and its simplifications; how to load |
 | [later-etfs-and-macro.md](later-etfs-and-macro.md) | Plan (not built): ETF sentiment from constituents and clusters, macro sentiment, and the point-in-time traps |
 
 The main [README](../README.md) covers installation, the CLI, inputs and outputs.

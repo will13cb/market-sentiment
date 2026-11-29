@@ -255,11 +255,13 @@ market-sentiment-events approve --run-dir data/runs/poc-v2 --proposal store_clos
 `market-sentiment-load-edmp` loads a run's snapshots into an EDMP PostgreSQL warehouse
 ([ADR 0017](docs/decisions/0017-edmp-connection.md)). Fed macro snapshots join every EDMP
 asset by date. Stock snapshots load only for symbols EDMP already has; the loader never
-creates assets.
+creates assets. Stock snapshots are also rolled up to EDMP's ETFs (`config/etf_map.json`:
+XLK, XLE, XLF, XLV, QQQ, SPY) and load against those, which EDMP has. What goes in and its
+limits: [docs/edmp-inputs.md](docs/edmp-inputs.md).
 
 ```bash
 pip install -e '.[postgres]'
-EDMP_DATABASE_URL=postgresql://user:pass@host/edmp market-sentiment-load-edmp --run-dir data/runs/poc --apply-schema --macro-only --pin
+EDMP_DATABASE_URL=postgresql://user:pass@host/edmp market-sentiment-load-edmp --run-dir data/runs/poc --apply-schema --no-stocks --pin
 ```
 
 | Option | Meaning |
@@ -267,11 +269,13 @@ EDMP_DATABASE_URL=postgresql://user:pass@host/edmp market-sentiment-load-edmp --
 | `--run-dir` | A scoring run's `--out-dir` (one subfolder per cutoff) |
 | `--dsn` | Connection string; default `EDMP_DATABASE_URL` |
 | `--apply-schema` | Create the sentiment tables and the opt-in view (`sql/`) first |
-| `--macro-only` | Load only the Fed snapshots (EDMP has none of the stocks yet) |
+| `--macro-only` | Load only the Fed snapshots |
+| `--no-stocks` | Load the Fed snapshots and the ETF rollup only (EDMP has none of the stocks yet) |
 | `--pin` | Pin the loaded model, rules and prompt version for the training view |
 
-Then query `analytics.v_training_dataset_with_sentiment`: EDMP's training rows plus the
-latest snapshot available at 16:00 New York time on each trading date.
+Then query `analytics.v_training_dataset_with_etf_sentiment`: EDMP's training rows plus the
+latest Fed, stock, event and ETF features available at 16:00 New York time on each trading
+date (`v_training_dataset_with_sentiment` and `_with_events` are the narrower views).
 
 ## Evaluate against hand labels
 
