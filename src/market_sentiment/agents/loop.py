@@ -50,8 +50,10 @@ def explain(exc: Exception) -> str:
 
 FIND_SPEC = {"toolSpec": {"name": "find", "description":
              "Find sentences in official documents (SEC filings, earnings-call transcripts, "
-             "any age up to the cutoff) that contain a number or phrase, e.g. \"114.5\" or "
-             "\"gross margin\". Returns up to 8 sentences with document ids, newest first; "
+             "any age up to the cutoff) containing numbers or a phrase. Pass several numbers "
+             "at once to check several claims in one call, e.g. \"114.5 57.6 47.9\"; numbers "
+             "match in any written form ($114.5 billion), other words are ignored. Returns up "
+             "to 8 sentences per number (or for the phrase), newest first, with document ids; "
              "each sentence can be quoted as is.",
              "inputSchema": {"json": {"type": "object", "properties": {
                  "text": {"type": "string"}}, "required": ["text"]}}}}

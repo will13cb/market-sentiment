@@ -123,8 +123,9 @@ def verifier_brief(symbol, record: EventRecord, official: list[dict] | None = No
     return (
         f"You are a verifier. Check each claim about {symbol} against official sources: SEC "
         "filings and earnings-call transcripts (source_type filing or transcript). Search, read "
-        "For each claim, call find with its number (e.g. \"114.5\") and compare the sentences; "
-        "read a whole document only if a sentence is ambiguous. Then call finish with one "
+        "Call find once with all the claims' numbers (e.g. \"114.5 57.6 47.9\") and compare "
+        "the sentences; read a whole document only if a sentence is ambiguous. Then call "
+        "finish with one "
         "verdict per claim: supported (an official "
         "source states the same value), contradicted (it states a different value for the "
         "same metric and the same period: a full-year figure does not contradict a quarterly "

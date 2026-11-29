@@ -75,25 +75,29 @@ class ArchiveTools:
 
     def find(self, text: str) -> list[dict]:
         """Sentences in official documents (filings, call transcripts, as visible to these
-        tools) that contain `text`. A number matches its written forms ("114.5" finds
-        "$114.5 billion"). Each hit is quotable as is, and its document counts as read."""
+        tools) that match `text`. If it contains numbers, each number is matched in its
+        written forms ("114.5" finds "$114.5 billion") and other words are ignored, up to
+        FIND_LIMIT sentences per number; otherwise it is a phrase, up to FIND_LIMIT. Each
+        hit is quotable as is, and its document counts as read."""
         query = " ".join(str(text).split())
-        numbers = numbers_in(query) if re.fullmatch(r"[\s$\d.,%]+[a-zA-Z%]*", query) else []
+        numbers = list(dict.fromkeys(numbers_in(query)))
+        targets = [(n, lambda s, n=n: value_in(n, s)) for n in numbers] or \
+            [(query, lambda s: query.lower() in s.lower())]
+        ordered = sorted(((i, d) for i, d in self.docs.items()
+                          if d.source_type in {"filing", "transcript"}),
+                         key=lambda kv: (rules.available_at(kv[1]), kv[0]), reverse=True)
         hits = []
-        for doc_id, d in sorted(self.docs.items(),
-                                key=lambda kv: (rules.available_at(kv[1]), kv[0]), reverse=True):
-            if d.source_type not in {"filing", "transcript"}:
-                continue
-            for sentence in re.split(r"(?<=[.!?])\s+", " ".join(rules.agent_text(d.text).split())):
-                found = (any(value_in(n, sentence) for n in numbers) if numbers
-                         else query.lower() in sentence.lower())
-                if found:
-                    hits.append({"document_id": doc_id, "source": d.source,
-                                 "available_at": rules.available_at(d).date().isoformat(),
-                                 "sentence": sentence[:300]})
-                    self.read_ids.add(doc_id)
-                    if len(hits) == self.FIND_LIMIT:
-                        return hits
+        for target, matches in targets:
+            count = 0
+            for doc_id, d in ordered:
+                for sentence in re.split(r"(?<=[.!?])\s+",
+                                         " ".join(rules.agent_text(d.text).split())):
+                    if count < self.FIND_LIMIT and matches(sentence):
+                        hits.append({"match": target, "document_id": doc_id, "source": d.source,
+                                     "available_at": rules.available_at(d).date().isoformat(),
+                                     "sentence": sentence[:300]})
+                        self.read_ids.add(doc_id)
+                        count += 1
         return hits
 
     def official_listing(self) -> list[dict]:

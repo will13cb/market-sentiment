@@ -245,6 +245,8 @@ def test_find_returns_quotable_official_sentences_and_counts_them_as_read():
     assert quote_in_text(hits[0]["sentence"], t.text("sec:1:ex-99-1"))
     assert t.find("quarterly revenue")[0]["document_id"] == "sec:1:ex-99-1"
     assert t.find("999.9") == []
+    both = t.find("114.5 billion revenue and 12 percent")  # numbers inside words, two at once
+    assert {h["match"] for h in both} == {114.5, 12.0}
 
 
 def test_a_verifier_that_does_not_finish_gives_unverified_not_not_found():
