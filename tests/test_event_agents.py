@@ -80,37 +80,43 @@ def test_verdicts_need_official_evidence():
 
 
 class Scripted:
-    """Analyst reads then finishes; verifier reads the filing then finishes; the critic asks
-    for one revision, then accepts."""
+    """Native tool calls: the analyst first submits a record citing an unread document
+    (rejected by the code checks and returned as a tool error), then reads and submits a
+    good one; the verifier reads the filing and submits; the critic asks for one revision,
+    then accepts."""
 
     def __init__(self):
         self.critic_calls = 0
         self.analyst_finishes = 0
+        self.rejections = []
 
     def ask(self, task, prompt, schema, check=None):
-        if task == "agent:critic":
-            self.critic_calls += 1
-            if self.critic_calls == 1:
-                return Review(verdict="revise", issues=[{"target": "summary", "problem":
-                                                          "missing_key_fact"}])
-            return Review(verdict="accept", issues=[])
-        steps = json.loads(prompt.split("TRANSCRIPT so far (your actions and the tool results):\n")[1])
+        self.critic_calls += 1
+        if self.critic_calls == 1:
+            return Review(verdict="revise", issues=[{"target": "summary",
+                                                      "problem": "missing_key_fact"}])
+        return Review(verdict="accept", issues=[])
+
+    def act(self, task, messages, tools):
+        assert [t["toolSpec"]["name"] for t in tools] == ["search", "read", "finish"]
+        results = [b["toolResult"] for m in messages if m["role"] == "user"
+                   for b in m["content"] if "toolResult" in b]
+        self.rejections += [r["content"][0]["json"]["error"] for r in results
+                            if r["status"] == "error"]
+        n = len(messages)
         if task == "agent:analyst":
-            if not steps:
-                action = {"tool": "read", "document_id": "n1"}
-            else:
-                self.analyst_finishes += 1
-                assert ("REVISION" in prompt) == (self.analyst_finishes == 2)
-                action = {"tool": "finish", "output": record().model_dump()}
-        else:
-            action = ({"tool": "read", "document_id": "sec:1:ex-99-1"} if not steps else
-                      {"tool": "finish", "output": [{"claim_index": 0, "verdict": "supported",
-                       "document_id": "sec:1:ex-99-1",
-                       "quote": "The Company posted quarterly revenue of $114.5 billion"}]})
-        parsed = schema.model_validate({"action": action})
-        if check:
-            check(parsed)
-        return parsed
+            if not results:  # submit too early: cites a document not read yet
+                return {"id": f"a{n}", "name": "finish", "input": record().model_dump()}
+            if not any("text" in r["content"][0]["json"] for r in results):
+                return {"id": f"a{n}", "name": "read", "input": {"document_id": "n1"}}
+            self.analyst_finishes += 1
+            assert ("REVISION" in messages[0]["content"][0]["text"]) == (self.analyst_finishes == 2)
+            return {"id": f"a{n}", "name": "finish", "input": record().model_dump()}
+        if not results:
+            return {"id": f"v{n}", "name": "read", "input": {"document_id": "sec:1:ex-99-1"}}
+        return {"id": f"v{n}", "name": "finish", "input": {"verdicts": [
+            {"claim_index": 0, "verdict": "supported", "document_id": "sec:1:ex-99-1",
+             "quote": "The Company posted quarterly revenue of $114.5 billion"}]}}
 
 
 def test_critic_sends_the_record_back_once_then_accepts():
@@ -121,6 +127,7 @@ def test_critic_sends_the_record_back_once_then_accepts():
     [r] = out["results"]
     assert r["accepted"] and r["revisions"] == 1 and model.analyst_finishes == 2
     assert r["verdicts"][0]["verdict"] == "supported"
+    assert any("was not read" in e for e in model.rejections)  # code checks pushed back
     registry = {}
     workflow.update_registry(registry, "AAPL", AS_OF, out["results"], "tax-1")
     f = workflow.features(registry, "AAPL", AS_OF, 168)

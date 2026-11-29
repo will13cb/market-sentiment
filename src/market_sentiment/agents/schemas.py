@@ -12,16 +12,6 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class SearchAction(_Strict):
-    tool: Literal["search"]
-    query: Short
-
-
-class ReadAction(_Strict):
-    tool: Literal["read"]
-    document_id: Short
-
-
 class Sentence(_Strict):
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
     document_id: Short
@@ -46,9 +36,6 @@ class EventRecord(_Strict):
     claims: list[Claim] = Field(default_factory=list, max_length=6)
 
 
-class AnalystFinish(_Strict):
-    tool: Literal["finish"]
-    output: EventRecord
 
 
 class Verdict(_Strict):
@@ -58,16 +45,15 @@ class Verdict(_Strict):
     quote: Quote | None = None
 
 
-class VerifierFinish(_Strict):
-    tool: Literal["finish"]
-    output: list[Verdict]
+class VerifierOutput(_Strict):
+    verdicts: list[Verdict]
 
 
 class Issue(_Strict):
     target: Literal["summary", "claim", "class"]
     index: int = Field(ge=0, default=0)
     problem: Literal["unsupported", "wrong_citation", "misclassified", "missing_key_fact",
-                     "duplicate"]
+                     "duplicate", "bad_verdict"]
 
 
 class Review(_Strict):

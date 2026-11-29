@@ -262,6 +262,68 @@ class BedrockAgentModel:
         """One validated JSON answer (used by the event-intelligence agents)."""
         return self._json(task, prompt, schema, check)
 
+    def act(self, task: str, messages: list[dict], tools: list[dict]) -> dict:
+        """One agent turn with native tool use (Bedrock Converse `toolConfig`).
+
+        Returns {"id", "name", "input"} for the first tool call, or {"name": None} if the
+        model called no tool. Cached like every other call (keyed by the whole
+        conversation), budgeted, and traced; a rerun replays the same turns.
+        """
+        fields = {"model": self.model_id, "messages": messages, "tools": tools,
+                  "max_tokens": self.max_tokens, "version": PROMPT_VERSION, "kind": "act",
+                  "temperature": self.temperature}
+        key = hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
+        cached = self.store.cache_get(key)
+        if cached:
+            if self.tracer:
+                self.tracer.record("llm", task=task, cache_hit=True, tokens_in=cached[1],
+                                   tokens_out=cached[2], usd=0.0, duration_ms=0.0)
+            return json.loads(cached[0])
+        prompt_chars = len(json.dumps(messages))
+        worst = self._cost(prompt_chars // 3 + 300, self.max_tokens)
+        with self._lock:
+            if self.store.spent_usd() + self._pending + worst > self.budget_usd:
+                raise BudgetExceeded(f"Bedrock budget of ${self.budget_usd:.2f} would be exceeded")
+            self._pending += worst
+        started = time.perf_counter()
+        try:
+            for attempt in range(4):  # transient service errors: back off and retry
+                try:
+                    response = self.client.converse(
+                        modelId=self.model_id, messages=messages,
+                        toolConfig={"tools": tools, "toolChoice": {"any": {}}}
+                        if self.model_id.startswith("anthropic") else {"tools": tools},
+                        inferenceConfig={"maxTokens": self.max_tokens}
+                        | ({} if self.temperature is None else {"temperature": self.temperature}))
+                    break
+                except Exception as exc:  # botocore errors share no importable base here
+                    transient = type(exc).__name__ in {"InternalServerException",
+                                                       "ThrottlingException",
+                                                       "ServiceUnavailableException",
+                                                       "ModelErrorException"}
+                    if not transient or attempt == 3:
+                        raise ValueError(f"{task}: Bedrock error {type(exc).__name__}") from exc
+                    time.sleep(2 ** attempt)
+            usage = response.get("usage", {})
+            tokens_in, tokens_out = usage.get("inputTokens", 0), usage.get("outputTokens", 0)
+            self.store.record_spend(self.model_id, task, tokens_in, tokens_out,
+                                    self._cost(tokens_in, tokens_out))
+        finally:
+            with self._lock:
+                self._pending -= worst
+        if self.tracer:
+            self.tracer.record("llm", task=task, cache_hit=False, tokens_in=tokens_in,
+                               tokens_out=tokens_out, usd=round(self._cost(tokens_in, tokens_out), 6),
+                               duration_ms=round((time.perf_counter() - started) * 1000, 1),
+                               stop_reason=response.get("stopReason"))
+        blocks = response.get("output", {}).get("message", {}).get("content", [])
+        call = next((b["toolUse"] for b in blocks if "toolUse" in b), None)
+        out = {"name": None} if call is None else {
+            "id": call["toolUseId"], "name": call["name"], "input": call.get("input") or {}}
+        if response.get("stopReason") in {"end_turn", "tool_use", "stop_sequence"}:
+            self.store.cache_put(key, self.model_id, task, json.dumps(out), tokens_in, tokens_out)
+        return out
+
     def _cost(self, input_tokens: int, output_tokens: int) -> float:
         return (input_tokens * self.price_in + output_tokens * self.price_out) / 1_000_000
 
