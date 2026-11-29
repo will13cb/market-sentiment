@@ -189,3 +189,28 @@ def test_agent_eval_perturbations_are_in_memory_only():
     planted = ev.planted_sentence(r, 1)
     assert planted.summary[-1].text.startswith("The company also announced")
     assert planted.summary[-1].quote == r.summary[0].quote and len(r.summary) == 1
+
+
+def test_bad_verdict_on_not_found_is_dropped_and_verdict_issues_go_to_the_verifier():
+    from market_sentiment.agents.schemas import Issue
+    verdicts = [Verdict(claim_index=0, verdict="not_found"),
+                Verdict(claim_index=1, verdict="contradicted", document_id="d", quote="q")]
+    only_nf = Review(verdict="revise", issues=[Issue(target="claim", index=0,
+                                                     problem="bad_verdict")])
+    assert workflow.drop_invalid_issues(only_nf, verdicts).verdict == "accept"
+    real = Review(verdict="revise", issues=[Issue(target="claim", index=1, problem="bad_verdict")])
+    assert workflow.drop_invalid_issues(real, verdicts).issues == real.issues
+
+    class VerdictCritic(Scripted):  # disputes verdicts once, then accepts
+        def ask(self, task, prompt, schema, check=None):
+            self.critic_calls += 1
+            return Review(verdict="accept", issues=[]) if self.critic_calls > 1 else Review(
+                verdict="revise", issues=[{"target": "claim", "index": 0,
+                                           "problem": "bad_verdict"}])
+
+    model = VerdictCritic()
+    out = workflow.build_workflow(model, DOCS, TAXONOMY).invoke(
+        {"symbol": "AAPL", "as_of": AS_OF,
+         "stories": [{"story_id": "s1", "document_ids": ["n1", "sec:1:ex-99-1"]}]})
+    [r] = out["results"]
+    assert r["accepted"] and model.analyst_finishes == 1  # the analyst was not asked again

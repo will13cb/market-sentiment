@@ -84,6 +84,18 @@ def check_verdicts(verdicts, record: EventRecord, tools: ArchiveTools) -> list[s
     return problems
 
 
+def drop_invalid_issues(review: Review, verdicts) -> Review:
+    """Code rule: "not_found" is a valid verdict (price targets, share moves and opinions are
+    not in filings), so a bad_verdict issue against it is dropped. If nothing is left, the
+    review is an acceptance."""
+    by_index = {v.claim_index: v.verdict for v in verdicts}
+    kept = [i for i in review.issues
+            if not (i.problem == "bad_verdict" and by_index.get(i.index) == "not_found")]
+    if review.verdict == "revise" and not kept:
+        return Review(verdict="accept", issues=[])
+    return review.model_copy(update={"issues": kept})
+
+
 def _raise_if(problems: list[str]) -> None:
     if problems:
         raise ValueError("; ".join(problems[:4]))
@@ -136,7 +148,8 @@ def critic_prompt(symbol, record: EventRecord, verdicts, evidence: dict[str, str
         "evidence. Accept only if every summary sentence is supported by its quote and "
         "document, the class fits, no key fact is missing, and every verdict holds: a "
         "'contradicted' verdict must compare the same metric for the same period (a full-year "
-        "number does not contradict a quarterly one). Problems: unsupported, wrong_citation, "
+        "number does not contradict a quarterly one). 'not_found' is a valid verdict: most "
+        "price moves, targets and opinions are not in official documents. Problems: unsupported, wrong_citation, "
         "misclassified, missing_key_fact, duplicate, bad_verdict (target \"claim\", index = "
         "claim_index). Return one JSON object "
         '{"verdict": "accept" | "revise", "issues": [{"target": "summary"|"claim"|"class", '
@@ -185,11 +198,17 @@ def build_story_graph(model, documents, taxonomy, window_hours: int = 168):
         if not record.claims:
             return {"verdicts": []}
         tools = tools_for(state)
+        issues = None
+        if state.get("review") is not None and state["review"].verdict == "revise":
+            issues = [i.model_dump() for i in state["review"].issues if i.problem == "bad_verdict"]
         try:
             official = [{"document_id": i, "source": d.source, "source_type": d.source_type}
                         for i, d in sorted(tools.docs.items()) if tools.is_official(i)][:20]
-            out, _ = loop.run(model, "verifier",
-                              verifier_brief(state["symbol"], record, official),
+            brief = verifier_brief(state["symbol"], record, official)
+            if issues:
+                brief += ("\nREVISION: a reviewer disputed these verdicts (claim_index in "
+                          f"'index'): {json.dumps(issues)}. Check them again.")
+            out, _ = loop.run(model, "verifier", brief,
                               VerifierOutput, tools,
                               check=lambda o: _raise_if(check_verdicts(o.verdicts, record, tools)),
                               finish_description="Submit one verdict per claim.")
@@ -212,14 +231,18 @@ def build_story_graph(model, documents, taxonomy, window_hours: int = 168):
                                Review)
         except ValueError as exc:  # no review is not an acceptance: the record stays unaccepted
             return {"review": None, "outcome": "unreviewed", "error": f"critic: {exc}"[:300]}
+        review = drop_invalid_issues(review, state["verdicts"])
         return {"review": review, "rounds": state.get("rounds", 0) + (review.verdict == "revise")}
 
     def after_critic(state: StoryState):
-        if state.get("review") is None:
+        review = state.get("review")
+        if review is None or review.verdict != "revise" or state.get("rounds", 0) > MAX_REVISIONS:
             return END
-        if state["review"].verdict == "revise" and state.get("rounds", 0) <= MAX_REVISIONS:
-            return "analyst"
-        return END
+        # Verdict problems go back to the verifier (the analyst can't change verdicts);
+        # any problem with the record itself goes back to the analyst.
+        if all(i.problem == "bad_verdict" for i in review.issues):
+            return "verifier"
+        return "analyst"
 
     def after_analyst(state: StoryState):
         return "verifier" if state.get("outcome") == "drafted" else END
@@ -231,7 +254,7 @@ def build_story_graph(model, documents, taxonomy, window_hours: int = 168):
     graph.add_edge(START, "analyst")
     graph.add_conditional_edges("analyst", after_analyst, ["verifier", END])
     graph.add_edge("verifier", "critic")
-    graph.add_conditional_edges("critic", after_critic, ["analyst", END])
+    graph.add_conditional_edges("critic", after_critic, ["analyst", "verifier", END])
     return graph.compile()
 
 
