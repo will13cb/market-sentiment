@@ -214,3 +214,13 @@ def test_bad_verdict_on_not_found_is_dropped_and_verdict_issues_go_to_the_verifi
          "stories": [{"story_id": "s1", "document_ids": ["n1", "sec:1:ex-99-1"]}]})
     [r] = out["results"]
     assert r["accepted"] and model.analyst_finishes == 1  # the analyst was not asked again
+
+
+def test_quotes_match_across_typographic_spaces_and_dashes():
+    from market_sentiment.llm import quote_in_text
+    text = "Apple reported revenue of $114.5 billion, up 12% year-over-year."
+    assert quote_in_text("revenue of $114.5 billion, up 12% year‑over‑year", text)
+    assert not quote_in_text("revenue of $114.5 billion ... up 12%", text)  # stitched quotes fail
+    review = Review.model_validate({"verdict": "revise", "issues": [
+        {"target": "summary", "problem": "unsupported"}] * 9})  # no index, more than 6 issues
+    assert review.issues[0].index is None and len(review.issues) == 9

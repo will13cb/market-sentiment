@@ -75,9 +75,16 @@ class AgentModel(Protocol):
     ) -> Reading: ...
 
 
+# Typographic variants a model writes for plain characters: no-break and thin spaces,
+# non-breaking and other hyphens and dashes. A quote is checked on content, not on these.
+_SPACES = re.compile("[\u00a0\u2007\u2009\u200a\u202f\u205f]")
+_DASHES = re.compile("[\u2010\u2011\u2012\u2013\u2014\u2015\u2212]")
+
+
 def _normalise(text: str) -> str:
     text = text.replace("’", "'").replace("‘", "'")
     text = text.replace("“", '"').replace("”", '"')
+    text = _DASHES.sub("-", _SPACES.sub(" ", text))
     return re.sub(r"\s+", " ", text).strip().casefold()
 
 

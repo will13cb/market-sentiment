@@ -51,14 +51,14 @@ class VerifierOutput(_Strict):
 
 class Issue(_Strict):
     target: Literal["summary", "claim", "class"]
-    index: int = Field(ge=0, default=0)
+    index: int | None = Field(default=None, ge=0)  # which sentence or claim, if any
     problem: Literal["unsupported", "wrong_citation", "misclassified", "missing_key_fact",
                      "duplicate", "bad_verdict"]
 
 
 class Review(_Strict):
     verdict: Literal["accept", "revise"]
-    issues: list[Issue] = Field(default_factory=list, max_length=6)
+    issues: list[Issue] = Field(default_factory=list)
 
 
 class TaxonomyProposal(_Strict):
