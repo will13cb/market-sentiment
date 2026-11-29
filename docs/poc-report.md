@@ -136,6 +136,37 @@ Stance is +1 hawkish to −1 dovish, times the stated size.
   placeholder rows here, because its price ingestion needs network access this
   environment doesn't have.
 
+## After the audit: run 7 (rules-6, snapshots agents-5)
+
+An external audit questioned several feature definitions
+([ADR 0020](decisions/0020-feature-definitions-summary-rule-timing.md)) and grouping
+([design.md section 6](design.md#6-stories-relations-and-coverage)). The same corpus was
+rescored with the fixes (`data/runs/poc-v2`, the same 49 cutoffs, $0.81: nearly every
+specialist answer was cached).
+
+| | Run 6 | Run 7 |
+| --- | --- | --- |
+| Groupings that failed | 6 | **0** |
+| Groupings stable in both orders | 45 of 106 (42%) | **67 of 112 (60%)** |
+| Order effects in grouping | 6 | 3 |
+| Average items the grouping agent sorts | 14.2 documents | **6.9 units** (hard-linked documents collapsed) |
+| Quarantined steps | 31 | 25 (none in grouping) |
+
+What the new definitions show, in each stock's richest snapshot:
+
+- **Story weighting changes the picture.** UNH's tone is −0.06 when each story counts
+  once, against +0.48 when its earnings call's sections each count as a document.
+- **Analysts are less positive than management.** `call_prepared_qa_gap`, Q&A tone minus
+  prepared-remarks tone within the same call, is negative for most stocks: AAPL −0.77,
+  JPM −0.67, XOM −0.60, GOOGL −0.53, UNH −0.46. Unlike the cross-source
+  fact-vs-perception gap, this comparison is within one source.
+- **Attention comes from the vendor's list now.** Finnhub listed 117–241 items per stock in
+  each 7-day window, about 15 times what was collected, so `news_available_count`
+  replaces counts that measured the collection cap.
+- **Summaries no longer move tone.** 2–6 summary-only articles per richest snapshot are
+  counted for events and relevance only.
+- **No later-edit flags.** No dated update or correction marker appears in this corpus.
+
 ## Limits
 
 - **Replay data only.** `replay_share` is 1.0 everywhere. This demonstrates the system; it
