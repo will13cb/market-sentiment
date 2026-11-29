@@ -1,0 +1,16 @@
+{
+  "version": "tax-1",
+  "description": "Event classes for single-stock events. Changed only through approved proposals (market-sentiment-events approve); every change bumps the version.",
+  "classes": [
+    {"id": "earnings_results", "name": "Earnings results", "definition": "Reported quarterly or annual results: revenue, earnings, margins, segment numbers.", "examples": ["Apple reports fourth quarter results"]},
+    {"id": "guidance_change", "name": "Guidance change", "definition": "The company's own outlook for future periods is given, raised, maintained or lowered.", "examples": ["Company raises full-year revenue outlook"]},
+    {"id": "analyst_action", "name": "Analyst action", "definition": "A broker or analyst changes a rating or price target, or initiates coverage.", "examples": ["JP Morgan raises price target"]},
+    {"id": "m_and_a", "name": "M&A and restructuring", "definition": "Acquisitions, mergers, divestments, spin-offs, restructurings, job cuts.", "examples": ["Company agrees to acquire rival"]},
+    {"id": "product_and_operations", "name": "Product and operations", "definition": "Launches, product issues, orders, capacity, supply chain, partnerships.", "examples": ["New phone launch; supply constraints on chips"]},
+    {"id": "legal_regulatory", "name": "Legal and regulatory", "definition": "Lawsuits, investigations, fines, regulation and government action aimed at the company.", "examples": ["DOJ widens antitrust probe"]},
+    {"id": "capital_return", "name": "Capital return", "definition": "Buybacks, dividends, debt issuance or repayment.", "examples": ["Board approves $100 billion buyback"]},
+    {"id": "management_change", "name": "Management change", "definition": "CEO, CFO or board changes.", "examples": ["CFO to step down"]},
+    {"id": "market_move", "name": "Market move", "definition": "Coverage of the share price move itself, without a new company event.", "examples": ["Shares fall 3% in midday trading"]},
+    {"id": "macro_context", "name": "Macro context", "definition": "Economy-wide news relevant to the stock: rates, policy, sector-wide shocks.", "examples": ["Fed holds rates; tech stocks rally"]}
+  ]
+}

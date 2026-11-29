@@ -226,6 +226,30 @@ branch). Documents fetched now for past windows are `collection: "replay"` with
 `observed_at = published_at`; see [ADR 0016](docs/decisions/0016-replay-data-and-storage-split.md).
 Details of the EDGAR collector: [design.md section 9](docs/design.md#9-real-data-collection).
 
+## Event-intelligence agents
+
+On top of a scoring run, `market-sentiment-events` runs tool-using agents per story
+([ADR 0022](docs/decisions/0022-event-intelligence-agent-layer.md)):
+- an **analyst** searches and reads the archive (point in time) and writes an event record
+  classified against `config/event_taxonomy.json`, every sentence and number citing a quote;
+- a **verifier** checks each claimed number against SEC filings and call transcripts;
+- a **critic** reviews the record against its evidence and sends it back for revision (at most twice);
+- a **taxonomy steward** proposes new classes for unclassified events, which change nothing
+  until a person approves them.
+
+```bash
+market-sentiment-events run --run-dir data/runs/poc-v2 --input data/archive/*/*/documents*.jsonl --symbols AAPL XOM
+market-sentiment-events approve --run-dir data/runs/poc-v2 --proposal store_closures
+```
+
+| Option | Commands | Meaning |
+| --- | --- | --- |
+| `--run-dir` | run, approve | A scoring run's `--out-dir`; outputs go to its `events/` folder |
+| `--input`, `--symbols`, `--window-hours` | run | Documents, stocks, and the retrieval window |
+| `--taxonomy` | run, approve | Taxonomy file (default `config/event_taxonomy.json`) |
+| `--store`, `--budget-usd`, `--stub` | run | Same answer cache and cap as scoring; `--stub` runs offline |
+| `--proposal` | approve | The taxonomy proposal ID a person approves |
+
 ## Load into EDMP
 
 `market-sentiment-load-edmp` loads a run's snapshots into an EDMP PostgreSQL warehouse

@@ -28,7 +28,7 @@ def doc_text() -> str:
 
 
 CLI_FILES = [SRC / "cli.py", SRC / "collect" / "cli.py", SRC / "collect" / "pull.py",
-             SRC / "edmp.py"]
+             SRC / "edmp.py", SRC / "agents" / "cli.py"]
 
 
 def cli_flags() -> dict[str, list[str]]:

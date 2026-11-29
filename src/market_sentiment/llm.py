@@ -258,6 +258,10 @@ class BedrockAgentModel:
                                        error=str(exc)[:160])
         raise ValueError(f"{task}: no valid answer after {MAX_ATTEMPTS} attempts: {last_error}")
 
+    def ask(self, task: str, prompt: str, schema, check: Callable | None = None):
+        """One validated JSON answer (used by the event-intelligence agents)."""
+        return self._json(task, prompt, schema, check)
+
     def _cost(self, input_tokens: int, output_tokens: int) -> float:
         return (input_tokens * self.price_in + output_tokens * self.price_out) / 1_000_000
 

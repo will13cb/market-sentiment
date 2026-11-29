@@ -24,9 +24,10 @@ decision changes, add a new record that supersedes the old one, and update
 | 0016 | [Replay data for past windows; public archive branch vs private S3](0016-replay-data-and-storage-split.md) | accepted |
 | 0017 | [Connect to EDMP: snapshot tables, an opt-in view, a loader that never creates assets](0017-edmp-connection.md) | accepted |
 | 0018 | [Fed and transcript subgraphs; peer and roundup relevance](0018-fed-and-transcript-subgraphs.md) | accepted; amends 0010's scoring scope |
-| 0019 | [A workflow of stateless specialists, not autonomous agents](0019-workflow-not-autonomous-agents.md) | accepted |
+| 0019 | [A workflow of stateless specialists, not autonomous agents](0019-workflow-not-autonomous-agents.md) | accepted, amended by 0022 |
 | 0020 | [Narrative only from full text; story- and source-weighted tone; Q&A timing](0020-feature-definitions-summary-rule-timing.md) | accepted; amends 0018 and 0016 |
 | 0021 | [Context experiment: a noise floor and an analysis plan fixed in advance](0021-context-experiment-noise-floor.md) | accepted |
+| 0022 | [An event-intelligence agent layer on top of the measurement workflow](0022-event-intelligence-agent-layer.md) | accepted; amends 0019 |
 
 Template for a new record: copy any file, set the next number, and fill in **Status**
 (proposed, accepted, superseded by NNNN), **Date**, **Context**, **Decision** and

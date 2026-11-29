@@ -19,6 +19,7 @@ market-sentiment = "market_sentiment.cli:main"
 market-sentiment-collect = "market_sentiment.collect.cli:main"
 market-sentiment-archive = "market_sentiment.collect.pull:main"
 market-sentiment-load-edmp = "market_sentiment.edmp:main"
+market-sentiment-events = "market_sentiment.agents.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/market_sentiment"]
