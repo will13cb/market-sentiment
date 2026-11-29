@@ -24,12 +24,16 @@ def tokens(text: str) -> list[str]:
 
 class ArchiveTools:
     def __init__(self, documents: list[Document], symbol: str, as_of: datetime,
-                 window_hours: int | None = None):
+                 window_hours: int | None = None, official_any_age: bool = False):
+        """`window_hours` limits how far back documents go. With `official_any_age`, official
+        documents (filings, call transcripts) are visible from anything up to the cutoff:
+        a claim made today is often checked against a filing from weeks ago."""
         start = None if window_hours is None else as_of.timestamp() - window_hours * 3600
         self.docs = {
             d.document_id: d for d in documents
             if symbol in d.symbols and rules.available_at(d) <= as_of
-            and (start is None or rules.available_at(d).timestamp() > start)
+            and (start is None or rules.available_at(d).timestamp() > start
+                 or (official_any_age and d.source_type in {"filing", "transcript"}))
         }
         self.symbol, self.as_of = symbol, as_of
         self._tf = {i: Counter(tokens(d.text)) for i, d in self.docs.items()}
@@ -66,6 +70,15 @@ class ArchiveTools:
     def text(self, document_id: str) -> str | None:
         d = self.docs.get(document_id)
         return None if d is None else rules.agent_text(d.text)
+
+    def official_listing(self) -> list[dict]:
+        """Every official document the tools can see (filings and call transcripts up to the
+        cutoff), newest first, with its id, source and availability date."""
+        rows = [(rules.available_at(d), i, d) for i, d in self.docs.items()
+                if d.source_type in {"filing", "transcript"}]
+        return [{"document_id": i, "source": d.source, "source_type": d.source_type,
+                 "available_at": at.date().isoformat()}
+                for at, i, d in sorted(rows, key=lambda r: (r[0], r[1]), reverse=True)]
 
     def is_official(self, document_id: str) -> bool:
         d = self.docs.get(document_id)

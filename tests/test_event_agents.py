@@ -191,16 +191,7 @@ def test_agent_eval_perturbations_are_in_memory_only():
     assert planted.summary[-1].quote == r.summary[0].quote and len(r.summary) == 1
 
 
-def test_bad_verdict_on_not_found_is_dropped_and_verdict_issues_go_to_the_verifier():
-    from market_sentiment.agents.schemas import Issue
-    verdicts = [Verdict(claim_index=0, verdict="not_found"),
-                Verdict(claim_index=1, verdict="contradicted", document_id="d", quote="q")]
-    only_nf = Review(verdict="revise", issues=[Issue(target="claim", index=0,
-                                                     problem="bad_verdict")])
-    assert workflow.drop_invalid_issues(only_nf, verdicts).verdict == "accept"
-    real = Review(verdict="revise", issues=[Issue(target="claim", index=1, problem="bad_verdict")])
-    assert workflow.drop_invalid_issues(real, verdicts).issues == real.issues
-
+def test_verdict_issues_go_to_the_verifier():
     class VerdictCritic(Scripted):  # disputes verdicts once, then accepts
         def ask(self, task, prompt, schema, check=None):
             self.critic_calls += 1
@@ -224,3 +215,20 @@ def test_quotes_match_across_typographic_spaces_and_dashes():
     review = Review.model_validate({"verdict": "revise", "issues": [
         {"target": "summary", "problem": "unsupported"}] * 9})  # no index, more than 6 issues
     assert review.issues[0].index is None and len(review.issues) == 9
+
+
+def test_verifier_sees_official_documents_of_any_age_but_news_only_in_the_window():
+    old_filing = Document.model_validate(doc(
+        "sec:0:ex-99-1", source="sec-8k-exhibit", source_type="filing",
+        text="Prior quarter revenue of $90.0 billion.", published_at="2026-09-01T20:00:00Z",
+        observed_at="2026-09-01T20:00:00Z"))
+    old_news = Document.model_validate(doc("n0", text="Old Apple story.",
+                                           published_at="2026-09-01T20:00:00Z",
+                                           observed_at="2026-09-01T20:00:00Z"))
+    docs = [*DOCS, old_filing, old_news]
+    windowed = ArchiveTools(docs, "AAPL", AS_OF, 168)
+    verifier = ArchiveTools(docs, "AAPL", AS_OF, 168, official_any_age=True)
+    assert "sec:0:ex-99-1" not in windowed.docs and "sec:0:ex-99-1" in verifier.docs
+    assert "n0" not in verifier.docs and "n2" not in verifier.docs  # old news, future news
+    listing = verifier.official_listing()
+    assert [x["document_id"] for x in listing] == ["sec:1:ex-99-1", "sec:0:ex-99-1"]  # newest first

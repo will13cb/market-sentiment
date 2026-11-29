@@ -84,18 +84,6 @@ def check_verdicts(verdicts, record: EventRecord, tools: ArchiveTools) -> list[s
     return problems
 
 
-def drop_invalid_issues(review: Review, verdicts) -> Review:
-    """Code rule: "not_found" is a valid verdict (price targets, share moves and opinions are
-    not in filings), so a bad_verdict issue against it is dropped. If nothing is left, the
-    review is an acceptance."""
-    by_index = {v.claim_index: v.verdict for v in verdicts}
-    kept = [i for i in review.issues
-            if not (i.problem == "bad_verdict" and by_index.get(i.index) == "not_found")]
-    if review.verdict == "revise" and not kept:
-        return Review(verdict="accept", issues=[])
-    return review.model_copy(update={"issues": kept})
-
-
 def _raise_if(problems: list[str]) -> None:
     if problems:
         raise ValueError("; ".join(problems[:4]))
@@ -137,7 +125,8 @@ def verifier_brief(symbol, record: EventRecord, official: list[dict] | None = No
         "one) or not_found, citing an official document other than the claim's own source "
         "and a quote copied word for word (none for not_found).\n"
         f"Claims: {json.dumps(claims)}\n"
-        f"Official documents available at the cutoff (read the relevant ones): "
+        f"Official documents available up to the cutoff, newest first (any age; read the "
+        f"relevant ones): "
         f"{json.dumps(official or [])}"
     )
 
@@ -175,8 +164,9 @@ class StoryState(TypedDict, total=False):
 
 
 def build_story_graph(model, documents, taxonomy, window_hours: int = 168):
-    def tools_for(state):
-        return ArchiveTools(documents, state["symbol"], state["as_of"], window_hours)
+    def tools_for(state, official_any_age: bool = False):
+        return ArchiveTools(documents, state["symbol"], state["as_of"], window_hours,
+                            official_any_age=official_any_age)
 
     def analyst(state: StoryState):
         tools = tools_for(state)
@@ -197,13 +187,12 @@ def build_story_graph(model, documents, taxonomy, window_hours: int = 168):
         record = state["record"]
         if not record.claims:
             return {"verdicts": []}
-        tools = tools_for(state)
+        tools = tools_for(state, official_any_age=True)
         issues = None
         if state.get("review") is not None and state["review"].verdict == "revise":
             issues = [i.model_dump() for i in state["review"].issues if i.problem == "bad_verdict"]
         try:
-            official = [{"document_id": i, "source": d.source, "source_type": d.source_type}
-                        for i, d in sorted(tools.docs.items()) if tools.is_official(i)][:20]
+            official = tools.official_listing()
             brief = verifier_brief(state["symbol"], record, official)
             if issues:
                 brief += ("\nREVISION: a reviewer disputed these verdicts (claim_index in "
@@ -220,7 +209,7 @@ def build_story_graph(model, documents, taxonomy, window_hours: int = 168):
 
     def critic(state: StoryState):
         record = state["record"]
-        tools = tools_for(state)
+        tools = tools_for(state, official_any_age=True)
         cited = sorted({s.document_id for s in record.summary}
                        | {c.document_id for c in record.claims}
                        | {v.document_id for v in state["verdicts"] if v.document_id})
@@ -231,7 +220,6 @@ def build_story_graph(model, documents, taxonomy, window_hours: int = 168):
                                Review)
         except ValueError as exc:  # no review is not an acceptance: the record stays unaccepted
             return {"review": None, "outcome": "unreviewed", "error": f"critic: {exc}"[:300]}
-        review = drop_invalid_issues(review, state["verdicts"])
         return {"review": review, "rounds": state.get("rounds", 0) + (review.verdict == "revise")}
 
     def after_critic(state: StoryState):

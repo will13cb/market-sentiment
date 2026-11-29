@@ -32,7 +32,13 @@ already said where autonomy belongs: outside the measurement, working on its out
     cached, budgeted, traced and replayable.
   - No free-text reasoning is stored; only actions and tool results.
 - **Retrieval is point in time.** The tools only return documents available at or
-  before the cutoff, inside the window, that name the stock.
+  before the cutoff that name the stock. The analyst searches the window (168 hours). The
+  verifier and critic see official documents (filings, call transcripts) of **any age up
+  to the cutoff**, listed newest first: a claim made today is usually checked against a
+  filing from weeks earlier.
+  - Found in review after the first live run: with the window applied to the verifier
+    too, JPM had no official document in reach at either sampled cutoff, and most claims
+    came back "not found" because the evidence was out of view, not missing.
 - **Code checks are not the agents' call.** A record or verdict that fails any of these
   is rejected and retried:
   - every cited document must have been read;

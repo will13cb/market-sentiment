@@ -83,9 +83,9 @@ def main(argv=None) -> None:
     for r, index in supported[:args.claims]:
         record = altered_claim(EventRecord.model_validate(r["record"]), index)
         only = record.model_copy(update={"claims": [record.claims[index]]})
-        tools = ArchiveTools(documents, r["symbol"], datetime.fromisoformat(r["as_of"]), 168)
-        official = [{"document_id": i, "source": d.source, "source_type": d.source_type}
-                    for i, d in sorted(tools.docs.items()) if tools.is_official(i)][:20]
+        tools = ArchiveTools(documents, r["symbol"], datetime.fromisoformat(r["as_of"]), 168,
+                             official_any_age=True)
+        official = tools.official_listing()
         try:
             out, _ = loop.run(model, "verifier", workflow.verifier_brief(r["symbol"], only, official),
                               VerifierOutput, tools,
@@ -103,7 +103,8 @@ def main(argv=None) -> None:
     critic_rows = []
     for n, r in enumerate(runs[:args.records]):
         record = planted_sentence(EventRecord.model_validate(r["record"]), n)
-        tools = ArchiveTools(documents, r["symbol"], datetime.fromisoformat(r["as_of"]), 168)
+        tools = ArchiveTools(documents, r["symbol"], datetime.fromisoformat(r["as_of"]), 168,
+                             official_any_age=True)
         cited = sorted({s.document_id for s in record.summary} | {c.document_id for c in record.claims})
         evidence = {i: tools.text(i)[:3000] for i in cited if tools.text(i)}
         verdicts = [Verdict.model_validate(v) for v in r["verdicts"]]
