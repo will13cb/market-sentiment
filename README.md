@@ -126,8 +126,9 @@ The two-day synthetic run costs about $0.10 with 3 samples (about $0.03 with 1),
 is free from the cache. Spend
 across all runs against one store is capped by `--budget-usd` (default $25). Any other
 Bedrock model works with `--model`; give `--price-in` and `--price-out` if it isn't in the
-built-in price table. Claude Haiku 4.5
-(`us.anthropic.claude-haiku-4-5-20251001-v1:0`) is the quality reference.
+built-in price table. The label-quality reference is Claude Opus 4.5
+(`us.anthropic.claude-opus-4-5-20251101-v1:0`), used by the label check, not for scoring
+([ADR 0023](docs/decisions/0023-opus-as-label-reference.md)).
 
 ## CLI options
 

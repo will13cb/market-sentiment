@@ -367,7 +367,7 @@ market-sentiment --input data/archive/public/documents/*.jsonl data/archive/s3/*
   --events data/archive/public/events/*.jsonl --symbols AAPL MSFT NVDA AMZN GOOGL META TSLA JPM XOM UNH \
   --as-of-file data/runs/poc/cutoffs.txt --window-hours 168 --max-concurrency 32 --out-dir data/runs/poc
 python scripts/poc_summary.py data/runs/poc
-EDMP_DATABASE_URL=postgresql://… market-sentiment-load-edmp --run-dir data/runs/poc --apply-schema --macro-only --pin
+EDMP_DATABASE_URL=postgresql://… market-sentiment-load-edmp --run-dir data/runs/poc --apply-schema --no-stocks --pin
 ```
 
 With the answer cache (`data/store.sqlite`), a rerun replays the same answers at no cost.

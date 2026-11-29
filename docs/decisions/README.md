@@ -28,6 +28,7 @@ decision changes, add a new record that supersedes the old one, and update
 | 0020 | [Narrative only from full text; story- and source-weighted tone; Q&A timing](0020-feature-definitions-summary-rule-timing.md) | accepted; amends 0018 and 0016 |
 | 0021 | [Context experiment: a noise floor and an analysis plan fixed in advance](0021-context-experiment-noise-floor.md) | accepted |
 | 0022 | [An event-intelligence agent layer on top of the measurement workflow](0022-event-intelligence-agent-layer.md) | accepted; amends 0019 |
+| 0023 | [Claude Opus 4.5 as the label-quality reference](0023-opus-as-label-reference.md) | accepted; amends 0005 |
 
 Template for a new record: copy any file, set the next number, and fill in **Status**
 (proposed, accepted, superseded by NNNN), **Date**, **Context**, **Decision** and

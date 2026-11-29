@@ -1,6 +1,7 @@
 # 0005. GPT-OSS-120B as the default model
 
-- **Status:** accepted
+- **Status:** accepted; the quality reference is amended by
+  [0023](0023-opus-as-label-reference.md) (Claude Opus 4.5, not Haiku 4.5)
 - **Date:** 2026-11-28
 
 ## Context

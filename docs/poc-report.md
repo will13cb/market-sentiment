@@ -171,8 +171,10 @@ What the new definitions show, in each stock's richest snapshot:
 
 - **Replay data only.** `replay_share` is 1.0 everywhere. This demonstrates the system; it
   is not a backtest.
-- **No hand labels,** so correctness is unmeasured. Consistency (84% unanimous) is not
-  accuracy.
+- **Few checked labels.** Consistency (84% unanimous) is not accuracy. A label check on 60
+  pairs against Claude Opus 4.5, with the owner's verdicts, is in
+  [label-check.md](label-check.md): direction, stance, claim status and Fed stance hold up;
+  management guidance and Q&A skepticism don't yet.
 - **Small and uneven:** 10 stocks, 2 seasons, about 15 news items per window, no Reddit.
   Several thresholds and label scales are uncalibrated assumptions.
 - **Section by section:** each call or Fed section is read on its own (6,000 characters), so

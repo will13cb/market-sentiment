@@ -37,8 +37,10 @@ The audit's findings and the round that answers them are under "Audit round" bel
 - **1.3 hand labels:** the guide and sampler are ready in `eval/`; the real corpus can now
   be sampled, and labelling is yours.
 
-What is still open: labels are consistent (84% unanimous on real text) but **consistency
-isn't correctness**: nothing has been checked against human judgement yet (1.3–1.4).
+Labels are consistent (84% unanimous on real text), and consistency isn't correctness. The
+first check against judgement is done: 60 pairs against Claude Opus 4.5, with the owner's
+verdicts on every disagreement ([label-check.md](label-check.md)). A larger hand-labelled
+set (1.3) is still open.
 
 ## Audit round (now)
 
@@ -63,7 +65,7 @@ fixes everything that doesn't need hand labels:
 | P1 | **Corpus.** Collectors, S3 archive, windows; transcript parser `fool-2`; TSLA/XOM windows fixed. | done; reruns pending (windows, transcripts, news for TSLA and XOM, edgar-backfill) |
 | P2 | **Fed and transcript subgraphs.** See below ([ADR 0018](decisions/0018-fed-and-transcript-subgraphs.md)). Plus a news text cleaner (`clean-1`) and `news-reclean` for stored news. | built (offline tests); live check in P3 |
 | P3 | **Real-text runs.** News re-cleaned; one window (AAPL + FED, $0.17); then the full corpus: 49 cutoffs, 10 stocks + FED, $4.87. | done |
-| P4 | **EDMP connection** ([ADR 0017](decisions/0017-edmp-connection.md)). Snapshot tables, an opt-in view at 16:00 New York, a pinned version, a loader that never creates assets. EDMP holds 15 ETFs, so the Fed snapshot joins every row now; stocks need adding in EDMP. | built and tested against PostgreSQL |
+| P4 | **EDMP connection** ([ADR 0017](decisions/0017-edmp-connection.md)). Snapshot tables, an opt-in view at 16:00 New York, a pinned version, a loader that never creates assets. EDMP holds 15 ETFs: the Fed snapshot joins every row, and an equal-weighted ETF rollup carries the stock features to six of them ([edmp-inputs.md](edmp-inputs.md)); stocks need adding in EDMP for per-stock rows. | built, tested against PostgreSQL, loaded into a real EDMP build |
 | P5 | **Write-up:** [poc-report.md](poc-report.md) (results) and [pipeline-walkthrough.md](pipeline-walkthrough.md) (one real example, step by step). | done |
 
 **P2 as built** (prompts `agents-v4`, rules `rules-5`, snapshot schema `agents-4`, ADR 0018):
@@ -108,7 +110,7 @@ Goal: know, per field, how often GPT-OSS-120B agrees with itself and with a pers
 | 1.1 | **Repeated samples.** Add a planned samples option (k per question): each question asked k times (the sample index goes into the cache key), stored with an agreement score per label; majority vote as the label. The order checks use the samples, so an order effect is tested against sampling noise. | M | k=3 on the synthetic set gives per-field self-agreement |
 | 1.2 | **Temperature probe.** Test whether GPT-OSS on Bedrock accepts a lower sampling temperature, and what it does to self-agreement and cost. If it works, record it in the cache key. | S | a decision record: samples, temperature, or both |
 | 1.3 | **Hand-labelled evaluation set.** About 150 real documents (filings, news, Reddit) across about 10 stocks, labelled by you for event type, direction, magnitude, claim status, sarcasm, relevance and story groups. Needs Phase 2.1 for real text. | L (mostly your labelling time) | `eval/` folder with labels and a labelling guide |
-| 1.4 | **Agreement report.** A script scoring each model against the hand labels, per field: GPT-OSS-120B, Claude Haiku 4.5, Kimi K2.5. It reports agreement, cost and how often runs fail. | M | the model choice backed by numbers (an update to ADR 0005, or a new record) |
+| 1.4 | **Agreement report.** A script scoring each model against the hand labels, per field: GPT-OSS-120B against Claude Opus 4.5 (done as the label check, ADR 0023). It reports agreement, cost and how often runs fail. | M | the model choice backed by numbers (an update to ADR 0005, or a new record) |
 | 1.5 | **Prompt fixes from the report.** Tuned against the hand labels only, never returns, with the eval set split into tuning and held-out halves. | M | held-out agreement improves, with a new prompt version |
 
 Cost: a few dollars at k=3 on 150 documents across three models.

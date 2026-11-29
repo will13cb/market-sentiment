@@ -299,8 +299,9 @@ question, see [later-etfs-and-macro.md](later-etfs-and-macro.md)):
 
 - **Model:** `openai.gpt-oss-120b-1:0` on Bedrock (Converse API), about $0.15 / $0.60
   per million tokens ([ADR 0005](decisions/0005-gpt-oss-120b-default.md)). It can be
-  switched per run with `--model`. Claude Haiku 4.5 is available on the account as a
-  quality reference, at about 7x the price.
+  switched per run with `--model`. The label-quality reference is Claude Opus 4.5, at about
+  35x the price, used only by the label check
+  ([ADR 0023](decisions/0023-opus-as-label-reference.md), [label-check.md](label-check.md)).
 - **Samples and temperature** ([ADR 0013](decisions/0013-repeated-samples-and-temperature.md)):
   every question is asked `--samples` times (default 3) at `--temperature` (default 0).
   - Each label is the majority answer, and `agreement` records how many samples gave it.
@@ -393,8 +394,9 @@ documents have their own subgraphs since `agents-v4`
 
 ## 11. Known limitations and open questions
 
-- The synthetic set is small and fictional. Real labelling quality needs a hand-labelled
-  sample, with per-field agreement for GPT-OSS against Claude Haiku 4.5.
+- Label quality is checked on 60 real pairs against Claude Opus 4.5, with the owner's
+  verdicts ([label-check.md](label-check.md)): management guidance and Q&A skepticism are
+  not reliable yet, and agreements between the two models are not checked.
 - Even at temperature 0 with 3 samples, about 8% of labels split 2–1 (live run 4).
   Consistency is measured; correctness needs the hand-labelled set.
 - A document belongs to exactly one story. A post that touches two stories is placed with
