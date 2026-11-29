@@ -95,3 +95,26 @@ def test_label_check_accuracy_after_the_owners_verdicts():
     got = lc.accuracy(rows, verdicts)
     assert got["by_field"]["event.direction"] == {"n": 3, "workflow": 0.667, "reference": 0.667}
     assert got["excluded_documents"] == ["junk"]
+
+
+def test_explain_story_follows_a_story_through_every_step(tmp_path):
+    runs = tmp_path / "runs"
+    subprocess.run(
+        [sys.executable, "-m", "market_sentiment.cli", "--stub", "--samples", "2",
+         "--input", str(ROOT / "examples/documents.jsonl"),
+         "--events", str(ROOT / "examples/events.jsonl"), "--symbols", "AAPL",
+         "--as-of", DAY1.isoformat(), "--out-dir", str(runs), "--store",
+         str(tmp_path / "s.sqlite")],
+        check=True, capture_output=True,
+    )
+    [folder] = [p for p in runs.iterdir() if p.is_dir()]
+    out = subprocess.run(
+        [sys.executable, str(ROOT / "scripts/explain_story.py"), str(folder), "--symbol", "AAPL"],
+        check=True, capture_output=True, text=True).stdout
+    assert "1. Grouping" in out and "4. Into the AAPL snapshot" in out
+    assert "[LLM] event" in out and "[code] tone" in out and "routed to the `news`" in out
+    assert "relation to" in out and "quote:" in out
+    missing = subprocess.run(
+        [sys.executable, str(ROOT / "scripts/explain_story.py"), str(folder), "--story", "x"],
+        capture_output=True, text=True)
+    assert missing.returncode == 2

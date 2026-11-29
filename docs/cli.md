@@ -231,6 +231,11 @@ date (`v_training_dataset_with_sentiment` and `_with_events` are the narrower vi
 
 ## Evaluate against hand labels
 
+`scripts/explain_story.py <cutoff folder> --symbol AAPL` (or one story by its ID) prints one
+story's trail through a run: grouping, each specialist's labels and quotes, the tone code
+computed, relations, the story tone and its place in the snapshot, every line tagged
+`[LLM]` or `[code]` ([orchestration.md](orchestration.md#follow-one-story-through-every-step)).
+
 `scripts/label_check.py` relabels a stratified sample with a stronger model (Claude Opus
 4.5, same prompts), writes a sheet of the disagreements with the text both models read,
 and turns the owner's verdicts into accuracy per field ([docs/label-check.md](label-check.md)).

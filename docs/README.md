@@ -17,7 +17,7 @@ the proper treatment of ETFs and macro is in [later-etfs-and-macro.md](later-etf
 | [roadmap.md](roadmap.md) | **What's next:** the proof-of-concept steps (Fed and transcript subgraphs, first real-text run, EDMP, write-up), then the longer phases (label reliability, volume, EDMP, weighing) |
 | [cli.md](cli.md) | **Command reference:** every command and option, the input contract, outputs, collection, the event agents, the EDMP load, point-in-time rules, validation |
 | [decisions/](decisions/README.md) | Architecture Decision Records: why each design choice was made |
-| [orchestration.md](orchestration.md) | The LangGraph graph as compiled: subgraphs, fan-out, and what each node reads, writes and fails on |
+| [orchestration.md](orchestration.md) | **How the workflow works:** the five stages (which are agents, which are code), what each agent is asked per source, and how to follow one story through every step with `scripts/explain_story.py`; the compiled graph in an appendix |
 | [project-parts.md](project-parts.md) | The project's parts with a drawing: what is built (measurement, event agents, EDMP connection, label check) and planned, and how the confabulation research relates |
 | [inputs.md](inputs.md) | The kinds of input that carry stock sentiment, what each one means, how it maps onto the document fields, and the timing traps |
 | [data-provenance.md](data-provenance.md) | **Where this project's data comes from:** the five sources, how each is fetched, where it is stored (public archive branch or private S3), and live vs replay timestamps |

@@ -129,8 +129,8 @@ flowchart TB
     fin --> out[/"measurements, groupings, stories, relations,<br/>snapshots, macro measurements, macro snapshots"/]
 ```
 
-Node by node, with the graph exactly as LangGraph compiles it:
-[orchestration.md](orchestration.md).
+The same workflow in five plain stages, what each agent is asked, and how to follow one
+story through every step: [orchestration.md](orchestration.md).
 
 | Module | Responsibility |
 | --- | --- |

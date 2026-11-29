@@ -153,6 +153,7 @@ data comes from and how it is timestamped: [docs/data-provenance.md](docs/data-p
 | Start with | |
 | --- | --- |
 | [design.md](docs/design.md) | The living design document and the [decision records](docs/decisions/README.md) |
+| [orchestration.md](docs/orchestration.md) | How the workflow works, stage by stage, and how to follow one story through every agent and rule |
 | [pipeline-walkthrough.md](docs/pipeline-walkthrough.md) | One real example through every step, from collection to an EDMP row |
 | [poc-report.md](docs/poc-report.md) | Results of the full real-corpus run |
 | [label-check.md](docs/label-check.md) | Are the labels right: a stronger model and the owner's verdicts |
