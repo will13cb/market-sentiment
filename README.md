@@ -63,9 +63,9 @@ and [docs/orchestration.md](docs/orchestration.md).
 - **What's next:** [docs/roadmap.md](docs/roadmap.md)
 - **All docs:** [docs/README.md](docs/README.md)
 
-## Run offline (no API key)
+## Try it in 2 minutes (no API key)
 
-Python 3.11+:
+Python 3.11+. No AWS key, no access to the private data, no cost:
 
 ```bash
 python -m venv .venv
@@ -75,8 +75,30 @@ market-sentiment --stub --input examples/documents.jsonl --events examples/event
   --symbols AAPL MSFT NVDA --as-of 2026-11-09T23:00:00Z 2026-11-10T23:00:00Z
 ```
 
-`--stub` replaces the LLM with a keyword heuristic, so the whole graph runs offline for
-tests and demos. It is not a measurement model. The examples are **synthetic**: see
+It prints one line per cutoff and writes nine files per cutoff under `data/runs/`:
+
+```text
+2026-11-09T23:00:00+00:00: 14 measurements, 0 Fed measurements, 10 stories, 3 snapshots, 0 quarantined -> data/runs/20261109T230000Z
+2026-11-10T23:00:00+00:00: 7 measurements, 0 Fed measurements, 5 stories, 3 snapshots, 0 quarantined -> data/runs/20261110T230000Z
+```
+
+Part of AAPL's snapshot at the second cutoff (`snapshots.jsonl`):
+
+```json
+{"symbol": "AAPL", "as_of": "2026-11-10T23:00:00Z", "document_count": 3, "story_count": 3,
+ "tone_mean": -0.333333, "source_tone": {"news": 0.0, "social": -1.0},
+ "tone_change": 0.083334, "event_type_counts": {"earnings": 1, "guidance": 1, "product": 1},
+ "coverage": {"sufficient": false, "insufficient_reasons": ["source_breadth 0.42 < 0.5"]}}
+```
+
+**What `--stub` is for.** It replaces the LLM with a keyword heuristic, so the whole
+LangGraph graph runs offline in seconds with the same output every time. That checks
+whether **the system works**: routing, subgraphs and fan-out, the point-in-time window,
+schema validation and quarantine, the deterministic rules, snapshots and output files. The
+test suite and CI run on it. It says nothing about whether **the measurements are right**:
+the heuristic is not a measurement model (that is the live model plus the
+[label check](docs/label-check.md)). The examples are **synthetic**, because the real corpus
+holds licensed news and transcript text that can't be in a public repository: see
 [examples/README.md](examples/README.md). With [uv](https://docs.astral.sh/uv/), use
 `uv sync --locked --extra dev` and prefix commands with `uv run`.
 
