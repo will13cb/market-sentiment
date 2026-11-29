@@ -3,6 +3,7 @@
     python scripts/label_check.py run --runs data/runs/poc-v2 [--per-stratum 10]
     python scripts/label_check.py report
     python scripts/label_check.py sheet     # the owner's sheet, with the text read
+    python scripts/label_check.py verdicts  # accuracy after data/eval/.../verdicts.jsonl
 
 The workflow's labels (GPT-OSS-120B, majority of 3 samples) are read from a run's
 measurements, at no cost. A stronger model (Claude Opus 4.5 on Bedrock) relabels the same
@@ -262,6 +263,41 @@ def sheet(args) -> None:
     print(f"{len(picked)} items -> {OUT / 'to_validate.md'}", file=sys.stderr)
 
 
+def accuracy(rows: list[dict], verdicts: list[dict]) -> dict:
+    """Per sheet field, after the owner's verdicts: the workflow is right where it agreed
+    with the reference (assumed, not checked) or the verdict is W or B; the reference
+    where they agreed or the verdict is O or B. Documents a verdict excludes (e.g. a
+    placeholder page instead of a filing) are left out of every field."""
+    excluded = {v["document_id"] for v in verdicts if v.get("excluded")}
+    by_item = {(v["document_id"], v["symbol"], v["field"]): v["verdict"] for v in verdicts}
+    out = {}
+    for name in SHEET_FIELDS:
+        feature, field = name.split(".")
+        n = workflow = reference = 0
+        for r in rows:
+            ref, ours = r["reference"].get(feature), r["workflow"].get(feature)
+            if r["document_id"] in excluded or not ref or not ours or field not in ours:
+                continue
+            n += 1
+            if ours[field] == ref[field]:
+                workflow, reference = workflow + 1, reference + 1
+                continue
+            verdict = by_item.get((r["document_id"], r["symbol"], name))
+            workflow += verdict in ("W", "B")
+            reference += verdict in ("O", "B")
+        out[name] = {"n": n, "workflow": round(workflow / n, 3) if n else None,
+                     "reference": round(reference / n, 3) if n else None}
+    return {"excluded_documents": sorted(excluded), "by_field": out}
+
+
+def verdicts(args) -> None:
+    rows = [json.loads(x) for x in (OUT / "labels.jsonl").read_text().splitlines() if x]
+    owner = [json.loads(x) for x in (OUT / "verdicts.jsonl").read_text().splitlines() if x]
+    result = accuracy(rows, owner)
+    (OUT / "accuracy.json").write_text(json.dumps(result, indent=1))
+    print(json.dumps(result, indent=1))
+
+
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description="Label check against a stronger model")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -273,8 +309,9 @@ def main(argv=None) -> None:
     r.add_argument("--store", type=Path, default=ROOT / "data/store.sqlite")
     sub.add_parser("report")
     sub.add_parser("sheet")
+    sub.add_parser("verdicts")
     args = parser.parse_args(argv)
-    {"run": run, "report": report, "sheet": sheet}[args.command](args)
+    {"run": run, "report": report, "sheet": sheet, "verdicts": verdicts}[args.command](args)
 
 
 if __name__ == "__main__":

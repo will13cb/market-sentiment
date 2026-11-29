@@ -136,3 +136,52 @@ def test_universe_config():
     companies = json.loads((ROOT / "config/universe.json").read_text())["companies"]
     assert len(companies) == 10
     assert len({c["ticker"] for c in companies}) == len({c["cik"] for c in companies}) == 10
+
+
+def test_inline_xbrl_viewer_links_resolve_to_the_document_itself():
+    from market_sentiment.collect.edgar import _absolute, is_placeholder
+    assert _absolute("/ix?doc=/Archives/edgar/data/1/0001/a.htm") == \
+        "https://www.sec.gov/Archives/edgar/data/1/0001/a.htm"
+    assert _absolute("/Archives/edgar/data/1/0001/a.htm").endswith("/0001/a.htm")
+    assert is_placeholder("Please enable JavaScript to use the EDGAR Inline XBRL Viewer.")
+    assert not is_placeholder("Item 2.02 Results of Operations. " * 40)
+
+
+def test_refetch_replaces_placeholders_append_only(tmp_path):
+    from market_sentiment.collect.edgar import refetch_placeholders
+    from market_sentiment.models import latest_documents
+    archive = LocalArchive(tmp_path / "archive")
+    stub = Document(document_id="sec:0001-26-000001", text="Please enable JavaScript to use "
+                    "the EDGAR Inline XBRL Viewer.", source="sec-8k", source_type="filing",
+                    published_at=NOW, observed_at=NOW, symbols=["AAPL"],
+                    url="https://www.sec.gov/ix?doc=/Archives/edgar/data/1/0001/a.htm")
+    good = stub.model_copy(update={"document_id": "sec:0001-26-000002", "text": "Item 8.01 x"})
+    first = archive.root / "documents" / "2026-11-28.jsonl"
+    first.parent.mkdir(parents=True)
+    first.write_text("".join(d.model_dump_json() + "\n" for d in (stub, good)))
+    before = first.read_text()
+
+    class Pages:
+        calls = []
+
+        def get(self, url):
+            self.calls.append(url)
+            return (b"<html><body><p>Item 2.02 Results of Operations and Financial "
+                    b"Condition.</p><p>Revenue was $1.0 billion.</p></body></html>")
+
+    http = Pages()
+    later = datetime(2026, 11, 29, 9, tzinfo=UTC)  # a refetch comes after the first copy
+    counts = refetch_placeholders(archive, http, now=lambda: later, log=lambda _: None)
+    assert counts == {"placeholders": 1, "fixed": 1, "still_unreadable": 0}
+    assert http.calls == ["https://www.sec.gov/Archives/edgar/data/1/0001/a.htm"]
+    assert first.read_text() == before  # nothing rewritten
+    records = [json.loads(x) for p in sorted((archive.root / "documents").glob("*.jsonl"))
+               for x in p.read_text().splitlines()]
+    latest = {r["document_id"]: r for r in latest_documents(records)}
+    assert len(records) == 3 and len(latest) == 2
+    assert "Revenue was $1.0 billion" in latest[stub.document_id]["text"]
+    assert latest[stub.document_id]["published_at"].startswith("2026-11-02T14:00")
+    raw = lines(archive.root / "raw/edgar/2026-11-29.jsonl")[0]
+    assert raw["refetch_of"] == stub.document_id and "placeholder" in raw["reason"]
+    assert refetch_placeholders(archive, http, now=lambda: later, log=lambda _: None) == \
+        {"placeholders": 0, "fixed": 0, "still_unreadable": 0}  # idempotent

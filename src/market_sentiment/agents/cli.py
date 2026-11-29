@@ -20,7 +20,7 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-from ..models import Document
+from ..models import Document, latest_documents
 from ..trace import Tracer
 from . import workflow
 
@@ -32,8 +32,8 @@ def _jsonl(path: Path) -> list[dict]:
 
 def run(args) -> dict:
     taxonomy = workflow.load_taxonomy(args.taxonomy)
-    documents = [Document.model_validate_json(x) for p in args.input
-                 for x in p.read_text().splitlines() if x.strip()]
+    documents = latest_documents([Document.model_validate_json(x) for p in args.input
+                                  for x in p.read_text().splitlines() if x.strip()])
     tracer = Tracer()
     if args.stub:
         from .stub import StubEventModel

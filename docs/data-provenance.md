@@ -86,6 +86,13 @@ later collector reads the same windows.
   stored as `collection: "replay"`.
 - `published_at` is EDGAR's "Accepted" time from the filing index page (Eastern → UTC).
   Details: [design.md section 9](design.md#9-real-data-collection).
+- **Inline-XBRL documents.** Index pages link them through the browser viewer
+  (`/ix?doc=/Archives/...`), whose page holds only "Please enable JavaScript to use the
+  EDGAR Inline XBRL Viewer". Until 2026-11-29 the collector stored that page: 28 of 66
+  filings, found by the label check ([label-check.md](label-check.md)). The collector now
+  follows the `doc` path and rejects the placeholder. `edgar-refetch` re-downloads the
+  archived placeholders and appends corrected copies under the same IDs (append-only);
+  readers keep the last copy of an ID (`models.latest_documents`).
 
 ### Federal Reserve (`fed`)
 

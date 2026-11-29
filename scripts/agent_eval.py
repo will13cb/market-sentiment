@@ -29,7 +29,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from market_sentiment.agents import loop, workflow  # noqa: E402
 from market_sentiment.agents.schemas import EventRecord, Sentence, Verdict, VerifierOutput  # noqa: E402
 from market_sentiment.agents.tools import ArchiveTools  # noqa: E402
-from market_sentiment.models import Document  # noqa: E402
+from market_sentiment.models import Document, latest_documents  # noqa: E402
 
 PLANTED = "The company also announced a ${:,} million share buyback the same day."
 
@@ -67,8 +67,8 @@ def main(argv=None) -> None:
     from market_sentiment.store import Store
     from market_sentiment.trace import Tracer
 
-    documents = [Document.model_validate_json(x) for p in args.input
-                 for x in p.read_text().splitlines() if x.strip()]
+    documents = latest_documents([Document.model_validate_json(x) for p in args.input
+                                  for x in p.read_text().splitlines() if x.strip()])
     runs = [r for r in _jsonl(args.run_dir / "events" / "runs.jsonl") if r.get("accepted")]
     rng = random.Random(args.seed)
     tracer = Tracer()

@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .graph import build_graph
 from .llm import DEFAULT_MODEL, BedrockAgentModel, BudgetExceeded, SampledModel, StubAgentModel
+from .models import latest_documents
 from .prompts import PROMPT_VERSION
 from .rules import RULES_VERSION
 from .store import Store
@@ -77,7 +78,7 @@ def main(argv: list[str] | None = None) -> None:
             line.strip() for line in args.as_of_file.read_text().splitlines() if line.strip()
         ]
         cutoffs = sorted({_parse_time(value) for value in raw})
-        documents = _read_jsonl(args.input)
+        documents = latest_documents(_read_jsonl(args.input))
         events = _read_jsonl(args.events)
         news_index = _read_jsonl(args.news_index)
     except (OSError, ValueError) as exc:

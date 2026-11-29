@@ -78,3 +78,23 @@ class KnownEvent(BaseModel):
     @classmethod
     def upper(cls, value: str) -> str:
         return value.upper()
+
+
+def latest_documents(records: list) -> list:
+    """One record per document ID, the last one given (documents or their JSON dicts).
+
+    The archive is append-only: a corrected document (e.g. a filing re-downloaded because
+    the first copy was the EDGAR viewer's placeholder) is a new line with the same ID, in
+    a later file. Inputs are read in the order given, so the latest copy wins and keeps
+    the first copy's position."""
+    def key(r):
+        return r["document_id"] if isinstance(r, dict) else r.document_id
+
+    last = {key(r): r for r in records}
+    seen, out = set(), []
+    for r in records:
+        k = key(r)
+        if k not in seen:
+            seen.add(k)
+            out.append(last[k])
+    return out

@@ -203,7 +203,20 @@ def _cap(text: str) -> tuple[str, bool]:
 
 
 def _absolute(href: str) -> str:
+    """The document's own URL. Index pages link inline-XBRL documents through the browser
+    viewer (`/ix?doc=/Archives/...`), whose page has no filing text, only a JavaScript
+    notice; the file itself is the `doc` path."""
+    if "/ix?doc=" in href:
+        href = href.split("/ix?doc=", 1)[1]
     return href if href.startswith("http") else f"https://www.sec.gov{href}"
+
+
+PLACEHOLDER = "enable JavaScript to use the EDGAR Inline XBRL Viewer"
+
+
+def is_placeholder(text: str) -> bool:
+    """The EDGAR viewer's page instead of a filing (28 of 66 filings before 2026-11-29)."""
+    return PLACEHOLDER in text and len(text) < 500
 
 
 Window = tuple[datetime, datetime]  # inclusive date range, UTC midnight bounds
@@ -273,6 +286,9 @@ def collect(
                 if is_main:
                     text = trim_to_items(text)
                 text, truncated = _cap(text.strip())
+                if is_placeholder(text):
+                    log(f"{ticker} {accession} {doc['type']}: viewer page, not the filing")
+                    text = ""
                 provenance.append({"type": doc["type"], "url": url, "chars": len(text),
                                    "truncated": truncated,
                                    "sha256": hashlib.sha256(body).hexdigest()})
@@ -319,4 +335,44 @@ def collect(
             counts["filings"] += 1
             counts["documents"] += len(documents)
             log(f"{ticker} {accession} items={items or '-'}: {len(documents)} documents")
+    return counts
+
+
+def refetch_placeholders(archive, http: Http, *, now: Callable[[], datetime] = lambda:
+                         datetime.now(UTC), log: Callable[[str], None] = print) -> dict:
+    """Re-download archived filing documents that hold the EDGAR viewer's placeholder
+    instead of the filing, from the document's own URL. Append-only: the corrected document
+    keeps its ID and times and is written as a new line; readers keep the last version of
+    an ID (`models.latest_documents`). A raw line records what was replaced and why."""
+    latest = {}
+    for path in sorted((archive.root / "documents").glob("*.jsonl")):
+        for line in path.read_text().splitlines():
+            if line.strip():
+                d = Document.model_validate_json(line)
+                latest[d.document_id] = d
+    bad = [d for d in latest.values() if d.source_type == "filing" and is_placeholder(d.text)]
+    counts = {"placeholders": len(bad), "fixed": 0, "still_unreadable": 0}
+    for d in bad:
+        url = _absolute(d.url.replace("https://www.sec.gov", "")) if d.url else None
+        if not url:
+            counts["still_unreadable"] += 1
+            continue
+        body = http.get(url)
+        text = html_to_text(body.decode("utf-8", "replace"))
+        if d.source == "sec-8k":
+            text = trim_to_items(text)
+        text, truncated = _cap(text.strip())
+        if not text or is_placeholder(text):
+            counts["still_unreadable"] += 1
+            log(f"{d.document_id}: still no filing text at {url}")
+            continue
+        fixed = d.model_copy(update={"text": text, "url": url})
+        fetched_at = now()
+        archive.write("edgar", Batch(raw=[{
+            "refetch_of": d.document_id, "reason": "edgar viewer placeholder instead of the "
+            "filing", "old_url": d.url, "url": url, "chars": len(text), "truncated": truncated,
+            "sha256": hashlib.sha256(body).hexdigest(), "fetched_at": fetched_at.isoformat()}],
+            documents=[fixed]), fetched_at)
+        counts["fixed"] += 1
+        log(f"{d.document_id}: {len(text)} characters from {url}")
     return counts

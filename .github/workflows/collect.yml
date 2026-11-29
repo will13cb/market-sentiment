@@ -1,7 +1,7 @@
 name: collect
 # Ingestion only: run one collector on demand. Nothing here scores documents or calls an
 # LLM, so news (or any source) can be collected without running the pipeline.
-#   public sources (windows, edgar-backfill, fed) -> the `archive` branch
+#   public sources (windows, edgar-backfill, edgar-refetch, fed) -> the `archive` branch
 #   licensed sources (news, transcripts, forum)   -> the private S3 bucket (ADR 0016)
 # Run `windows` first: the backfill, news and forum collectors read archive/windows.json.
 on:
@@ -10,7 +10,7 @@ on:
       source:
         description: Which collector to run
         type: choice
-        options: [windows, edgar-backfill, fed, news, news-index, news-reclean, transcripts, transcripts-inbox, forum, retire]
+        options: [windows, edgar-backfill, edgar-refetch, fed, news, news-index, news-reclean, transcripts, transcripts-inbox, forum, retire]
         default: news
       tickers:
         description: "Optional: only these tickers, space-separated (news, forum)"
@@ -76,6 +76,7 @@ jobs:
           case "$SOURCE" in
             windows)        market-sentiment-collect windows --archive archive ;;
             edgar-backfill) market-sentiment-collect edgar --windows archive/windows.json --archive archive ;;
+            edgar-refetch)  market-sentiment-collect edgar-refetch --archive archive ;;
             fed)            market-sentiment-collect fed --archive archive ;;
             news)           market-sentiment-collect news --windows archive/windows.json "${extra[@]}" ;;
             news-reclean)   market-sentiment-collect news-reclean ;;
@@ -86,7 +87,7 @@ jobs:
             retire)         market-sentiment-collect retire --retire-source "$RETIRE_SOURCE" --runs $RETIRE_RUNS --reason "$REASON" ;;
           esac
       - name: Commit public-domain documents to the archive branch
-        if: contains(fromJSON('["windows","edgar-backfill","fed"]'), inputs.source)
+        if: contains(fromJSON('["windows","edgar-backfill","edgar-refetch","fed"]'), inputs.source)
         working-directory: archive
         run: |
           git config user.name "collector"

@@ -170,6 +170,7 @@ where it is stored and how its timestamps are set: **[docs/data-provenance.md](d
 | --- | --- | --- |
 | `windows` | earnings windows (EDGAR) and FOMC dates (Fed calendar) → `windows.json` | `archive` |
 | `edgar` | SEC 8-K + EX-99 (live, or `--windows` backfill as replay) | `archive` |
+| `edgar-refetch` | re-download archived filings that hold the EDGAR viewer placeholder; appends corrected copies under the same IDs | `archive` |
 | `fed` | FOMC statements, press-conference transcripts, minutes | `archive` |
 | `news` | Finnhub company news, full article text | `s3://$ARCHIVE_BUCKET` |
 | `transcripts` | earnings-call transcripts from `--list` or `--from-dir` | `s3://$ARCHIVE_BUCKET` |

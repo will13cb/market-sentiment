@@ -29,7 +29,35 @@ dropped before validation (4 labels still had no valid answer).
 By stratum: filings 0.86, call prepared remarks 0.85, news with full text 0.78, news
 summaries 0.74, Fed sections 0.71, call Q&A 0.71.
 
-**Findings (to be confirmed by the owner's verdicts):**
+## After the owner's verdicts (2026-11-29)
+
+The owner judged the 44 disagreements on the fields that feed EDMP features (Claude
+suggested a verdict for each, with the text both models read; the owner agreed). Where the
+two models agreed, both are counted as right: that part is **not** checked. Five items were
+SEC placeholder pages, not filings (below), and are left out.
+
+| Field | n | Workflow (GPT-OSS) | Opus 4.5 |
+| --- | --- | --- | --- |
+| event.direction | 45 | 0.87 | 0.98 |
+| relevance.stance | 44 | 0.95 | 0.86 |
+| fact.claim_status | 35 | 0.91 | 0.86 |
+| policy_stance.stance | 10 | 0.90 | 0.90 |
+| management.guidance | 9 | **0.56** | 1.00 |
+| qa_pressure.skepticism | 10 | **0.40** | 1.00 |
+
+- **Usable as is:** direction, author stance, claim status and Fed stance. Opus is better on
+  direction (it doesn't read neutral items as positive); the workflow is better on author
+  stance (Opus calls a company's own press release neutral, though the prompt asks for the
+  author's stance) and on claim status in news.
+- **Not reliable yet:** management guidance (the workflow says "none" when guidance was
+  given, 4 of 5 times) and Q&A skepticism (it overstates: medium where the question is
+  routine, 5 of 6 times). The features built on them (`management_guidance_counts`,
+  `qa_pressure_mean`) should be read with this in mind; a prompt fix is the next step.
+- **Found by the check:** 28 of 66 filings in the archive were the EDGAR viewer's
+  placeholder page ("Please enable JavaScript…"), not the filing, and had been scored.
+  Fixed in the collector and rescored (see poc-report.md).
+
+**Findings before the verdicts (model vs model):**
 - **Direction is mostly safe.** 8 disagreements in 50, and only 1 is a real flip (positive
   vs negative); the others are positive vs neutral or mixed.
 - **The workflow leans positive and intense.** When the two disagree, GPT-OSS is usually the

@@ -74,3 +74,24 @@ def test_label_check_compares_fields_and_lists_disagreements():
             for d in dis] == [("event.direction", "positive", "negative", 1.0)]
     assert lc.stratum({"symbol": "X", "source_type": "transcript", "text_kind": "full",
                        "document_id": "fool:X:2026-01-01:qa-2"}) == "call_qa"
+
+
+def test_label_check_accuracy_after_the_owners_verdicts():
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location(
+        "label_check", Path(__file__).resolve().parents[1] / "scripts" / "label_check.py")
+    lc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lc)
+    def row(doc, ours, ref):
+        return {"document_id": doc, "symbol": "X", "workflow": {"event": {"direction": ours}},
+                "reference": {"event": {"direction": ref}}}
+    rows = [row("a", "positive", "positive"), row("b", "positive", "neutral"),
+            row("c", "negative", "neutral"), row("junk", "positive", "neutral")]
+    verdicts = [{"document_id": "b", "symbol": "X", "field": "event.direction", "verdict": "W"},
+                {"document_id": "c", "symbol": "X", "field": "event.direction", "verdict": "O"},
+                {"document_id": "junk", "symbol": "X", "field": "event.direction",
+                 "verdict": "N", "excluded": "placeholder"}]
+    got = lc.accuracy(rows, verdicts)
+    assert got["by_field"]["event.direction"] == {"n": 3, "workflow": 0.667, "reference": 0.667}
+    assert got["excluded_documents"] == ["junk"]

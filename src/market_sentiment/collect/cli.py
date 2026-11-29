@@ -78,6 +78,9 @@ def main(argv: list[str] | None = None) -> None:
     e.add_argument("--windows", type=Path, help="windows.json: backfill these windows (replay)")
     e.add_argument("--archive-dir", dest="archive", help=argparse.SUPPRESS)  # old name
 
+    add("edgar-refetch", "Re-download archived filings that hold the EDGAR viewer's "
+        "placeholder instead of the filing (appends corrected versions)", PUBLIC_ARCHIVE)
+
     f = add("fed", "FOMC statements, press conferences and minutes", PUBLIC_ARCHIVE)
     f.add_argument("--meetings", type=int, default=4)
 
@@ -148,6 +151,8 @@ def main(argv: list[str] | None = None) -> None:
             ranges = _windows(args.windows, None) if args.windows else None
             counts = edgar.collect(universe, open_archive(args.archive), _sec_http(),
                                    lookback_days=args.lookback_days, windows=ranges, log=log)
+        elif args.source == "edgar-refetch":
+            counts = edgar.refetch_placeholders(open_archive(args.archive), _sec_http(), log=log)
         elif args.source == "fed":
             counts = fed.collect(open_archive(args.archive), _web(0.5),
                                  meetings=args.meetings, log=log)
