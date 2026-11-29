@@ -80,6 +80,31 @@ def sample(runs: list[Path], per_stratum: int) -> list[dict]:
     return picked
 
 
+def lenient(base_class):
+    """The reference model adds keys of its own ("reasoning", "analysis_notes"), which the
+    workflow's strict schemas reject. For this check only, unknown keys are dropped before
+    validation; the labels and the quote check are unchanged. The workflow stays strict."""
+    from market_sentiment.llm import MAX_ATTEMPTS, parse_json_object
+
+    class Lenient(base_class):
+        def _json(self, task, prompt, schema, check=None, sample=0):
+            last = None
+            for attempt in range(MAX_ATTEMPTS):
+                text = self._complete(task, prompt, attempt, sample)
+                try:
+                    data = json.loads(parse_json_object(text))
+                    result = schema.model_validate(
+                        {k: v for k, v in data.items() if k in schema.model_fields})
+                    if check:
+                        check(result)
+                    return result
+                except ValueError as exc:  # pydantic's ValidationError is a ValueError
+                    last = exc
+            raise ValueError(f"{task}: no valid answer after {MAX_ATTEMPTS} attempts: {last}")
+
+    return Lenient
+
+
 def run(args) -> None:
     from market_sentiment.llm import BedrockAgentModel
     from market_sentiment.store import Store
@@ -91,7 +116,7 @@ def run(args) -> None:
                 d = Document.model_validate_json(line)
                 docs[d.document_id] = d
     store = Store(args.store)
-    model = BedrockAgentModel(store, REFERENCE, budget_usd=args.budget_usd, temperature=0.0)
+    model = lenient(BedrockAgentModel)(store, REFERENCE, budget_usd=args.budget_usd, temperature=0.0)
     picked = [m for m in sample(args.runs, args.per_stratum) if m["document_id"] in docs]
     spent = store.spent_usd()
 
