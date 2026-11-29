@@ -1,0 +1,10 @@
+AAPL,Apple Inc.,equity,USD,NASDAQ,yfinance
+MSFT,Microsoft Corp.,equity,USD,NASDAQ,yfinance
+NVDA,NVIDIA Corp.,equity,USD,NASDAQ,yfinance
+AMZN,Amazon.com Inc.,equity,USD,NASDAQ,yfinance
+GOOGL,Alphabet Inc.,equity,USD,NASDAQ,yfinance
+META,Meta Platforms Inc.,equity,USD,NASDAQ,yfinance
+TSLA,Tesla Inc.,equity,USD,NASDAQ,yfinance
+JPM,JPMorgan Chase & Co.,equity,USD,NYSE,yfinance
+XOM,ExxonMobil Holdings Corp.,equity,USD,NYSE,yfinance
+UNH,UnitedHealth Group Inc.,equity,USD,NYSE,yfinance

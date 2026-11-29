@@ -176,3 +176,16 @@ def test_cli_runs_offline_over_a_scoring_run(tmp_path, stub):
     assert summary["events"] > 0 and summary["failed"] == 0
     feats = [json.loads(x) for x in (runs / "events/features.jsonl").read_text().splitlines()]
     assert {f["symbol"] for f in feats} == {"AAPL", "MSFT"} and len(feats) == 4
+
+
+def test_agent_eval_perturbations_are_in_memory_only():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("agent_eval", ROOT / "scripts" / "agent_eval.py")
+    ev = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ev)
+    r = record()
+    altered = ev.altered_claim(r, 0)
+    assert altered.claims[0].value == round(114.5 * 1.15, 4) and r.claims[0].value == 114.5
+    planted = ev.planted_sentence(r, 1)
+    assert planted.summary[-1].text.startswith("The company also announced")
+    assert planted.summary[-1].quote == r.summary[0].quote and len(r.summary) == 1

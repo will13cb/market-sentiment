@@ -94,7 +94,8 @@ def test_unknown_symbols_stop_the_load_and_load_nothing(conn):
     assert conn.execute("SELECT count(*) FROM analytics.macro_sentiment_snapshots").fetchone() == (0,)
     assert conn.execute("SELECT count(*) FROM staging.assets").fetchone() == (2,)  # none created
     assert edmp.load(conn, [(stock("MSFT"), "agents-v4")], [(macro(), "agents-v4")],
-                     macro_only=True) == {"macro_snapshots": 1, "stock_snapshots": 0}
+                     macro_only=True) == {"macro_snapshots": 1, "stock_snapshots": 0,
+                                          "event_feature_rows": 0}
 
 
 def test_stock_snapshots_join_their_asset_and_reload_is_idempotent(conn):
@@ -124,3 +125,18 @@ def test_read_runs_takes_the_prompt_version_from_the_run(tmp_path):
                                                      + "\n")
     stocks, macros = edmp.read_runs(tmp_path)
     assert stocks == [] and macros[0][1] == "agents-v9"
+
+
+def test_event_features_join_their_asset(conn):
+    row = {"symbol": "AAPL", "as_of": AS_OF.isoformat(), "window_hours": 168, "events": 3,
+           "new_events": 1, "accepted_events": 2, "claims": 4, "claims_supported": 3,
+           "claims_contradicted": 1, "claims_not_found": 0,
+           "class_counts": {"earnings_results": 2, "analyst_action": 1}}
+    edmp.load(conn, [(stock("AAPL"), "agents-v4")], [(macro(), "agents-v4")], events=[row],
+              taxonomy_version="tax-1")
+    edmp.pin(conn, "m", "rules-5", "agents-v4", 168)
+    rows = dict(conn.execute("SELECT symbol, events_claims_supported FROM "
+                             "analytics.v_training_dataset_with_events").fetchall())
+    assert rows == {"AAPL": 3, "SPY": None}
+    with pytest.raises(ValueError, match="MSFT"):
+        edmp.load(conn, [], [], events=[row | {"symbol": "MSFT"}], taxonomy_version="tax-1")

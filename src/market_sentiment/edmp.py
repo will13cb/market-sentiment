@@ -97,13 +97,45 @@ def stock_row(snap: AgentSnapshot, asset_id: int, prompt_version: str) -> dict:
         "snapshot": json.dumps(data, sort_keys=True)}
 
 
+EVENTS_SQL = """
+INSERT INTO analytics.agent_event_features (
+  asset_id, as_of, window_hours, taxonomy_version, events, new_events, accepted_events,
+  claims, claims_supported, claims_contradicted, claims_not_found, class_counts)
+VALUES (%(asset_id)s, %(as_of)s, %(window_hours)s, %(taxonomy_version)s, %(events)s,
+        %(new_events)s, %(accepted_events)s, %(claims)s, %(claims_supported)s,
+        %(claims_contradicted)s, %(claims_not_found)s, %(class_counts)s)
+ON CONFLICT (asset_id, as_of, window_hours, taxonomy_version)
+DO UPDATE SET events = EXCLUDED.events, new_events = EXCLUDED.new_events,
+  accepted_events = EXCLUDED.accepted_events, claims = EXCLUDED.claims,
+  claims_supported = EXCLUDED.claims_supported,
+  claims_contradicted = EXCLUDED.claims_contradicted,
+  claims_not_found = EXCLUDED.claims_not_found, class_counts = EXCLUDED.class_counts,
+  loaded_at = now()
+"""
+
+
+def read_events(run_dir: Path) -> tuple[list[dict], str | None]:
+    """The agents' per-stock, per-cutoff features and the taxonomy version they used."""
+    path = run_dir / "events" / "features.jsonl"
+    rows = [json.loads(x) for x in path.read_text().splitlines() if x.strip()] \
+        if path.exists() else []
+    registry = run_dir / "events" / "registry.jsonl"
+    version = None
+    if registry.exists():
+        lines = [json.loads(x) for x in registry.read_text().splitlines() if x.strip()]
+        version = lines[-1]["taxonomy_version"] if lines else None
+    return rows, version
+
+
 def load(conn, stocks: list[tuple[AgentSnapshot, str]], macro: list[tuple[MacroSnapshot, str]],
-         *, macro_only: bool = False) -> dict[str, int]:
+         *, macro_only: bool = False, events: list[dict] | None = None,
+         taxonomy_version: str | None = None) -> dict[str, int]:
     """Load in one transaction. Raises ValueError, loading nothing, on unknown symbols."""
+    events = events or []
     with conn.transaction(), conn.cursor() as cur:
         assets = {}
-        if not macro_only and stocks:
-            symbols = sorted({snap.symbol for snap, _ in stocks})
+        if not macro_only and (stocks or events):
+            symbols = sorted({snap.symbol for snap, _ in stocks} | {e["symbol"] for e in events})
             cur.execute("SELECT symbol, asset_id FROM staging.assets WHERE symbol = ANY(%s)",
                         (symbols,))
             assets = dict(cur.fetchall())
@@ -118,7 +150,14 @@ def load(conn, stocks: list[tuple[AgentSnapshot, str]], macro: list[tuple[MacroS
         if not macro_only:
             for snap, version in stocks:
                 cur.execute(STOCK_SQL, stock_row(snap, assets[snap.symbol], version))
-    return {"macro_snapshots": len(macro), "stock_snapshots": 0 if macro_only else len(stocks)}
+            for e in events:
+                cur.execute(EVENTS_SQL, {k: e[k] for k in (
+                    "as_of", "window_hours", "events", "new_events", "accepted_events", "claims",
+                    "claims_supported", "claims_contradicted", "claims_not_found")} | {
+                    "asset_id": assets[e["symbol"]], "taxonomy_version": taxonomy_version or "?",
+                    "class_counts": json.dumps(e["class_counts"], sort_keys=True)})
+    return {"macro_snapshots": len(macro), "stock_snapshots": 0 if macro_only else len(stocks),
+            "event_feature_rows": 0 if macro_only else len(events)}
 
 
 def pin(conn, model: str, rules_version: str, prompt_version: str, window_hours: int) -> None:
@@ -141,7 +180,8 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--dsn", default=os.environ.get("EDMP_DATABASE_URL", ""),
                         help="PostgreSQL connection string (default: EDMP_DATABASE_URL)")
     parser.add_argument("--macro-only", action="store_true",
-                        help="Load only the Fed macro snapshots")
+                        help="Load only the Fed macro snapshots (no stock snapshots or "
+                             "event features)")
     parser.add_argument("--apply-schema", action="store_true",
                         help="Create the sentiment tables and the opt-in view first")
     parser.add_argument("--pin", action="store_true",
@@ -156,7 +196,9 @@ def main(argv: list[str] | None = None) -> None:
         if args.apply_schema:
             apply_schema(conn)
         try:
-            counts = load(conn, stocks, macro, macro_only=args.macro_only)
+            events, taxonomy_version = read_events(args.run_dir)
+            counts = load(conn, stocks, macro, macro_only=args.macro_only, events=events,
+                          taxonomy_version=taxonomy_version)
         except ValueError as exc:
             parser.exit(2, f"market-sentiment-load-edmp: {exc}\n")
         if args.pin and (macro or stocks):
