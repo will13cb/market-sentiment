@@ -40,7 +40,9 @@ class EventRecord(_Strict):
 
 class Verdict(_Strict):
     claim_index: int = Field(ge=0)
-    verdict: Literal["supported", "contradicted", "not_found"]
+    # "unverified" is set by code only, when the verifier didn't finish; the model may not
+    # choose it (check_verdicts rejects it).
+    verdict: Literal["supported", "contradicted", "not_found", "unverified"]
     document_id: Short | None = None  # the official source checked (filing or transcript)
     quote: Quote | None = None
 

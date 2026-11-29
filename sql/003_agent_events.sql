@@ -16,13 +16,15 @@ CREATE TABLE IF NOT EXISTS analytics.agent_event_features (
   claims_supported     integer NOT NULL,   -- matched by an official filing or transcript
   claims_contradicted  integer NOT NULL,
   claims_not_found     integer NOT NULL,
+  claims_unverified    integer NOT NULL,   -- the verifier did not finish (no check ran)
   class_counts         jsonb NOT NULL,     -- events per taxonomy class
   loaded_at            timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT agent_event_features_pk PRIMARY KEY (asset_id, as_of, window_hours, taxonomy_version),
   CONSTRAINT agent_event_features_asset_fk
     FOREIGN KEY (asset_id) REFERENCES staging.assets(asset_id),
   CONSTRAINT agent_event_features_claims
-    CHECK (claims_supported + claims_contradicted + claims_not_found = claims)
+    CHECK (claims_supported + claims_contradicted + claims_not_found + claims_unverified
+           = claims)
 );
 
 -- Opt-in: the sentiment view plus the latest event features available by 16:00 New York.

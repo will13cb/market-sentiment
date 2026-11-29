@@ -91,7 +91,7 @@ def main(argv=None) -> None:
                               VerifierOutput, tools,
                               check=lambda o, rec=only, t=tools: workflow._raise_if(
                                   workflow.check_verdicts(o.verdicts, rec, t)),
-                              finish_description="Submit one verdict per claim.")
+                              finish_description="Submit one verdict per claim.", find=True)
             verdict = out.verdicts[0].verdict
         except ValueError:
             verdict = "failed"

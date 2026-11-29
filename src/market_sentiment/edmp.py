@@ -100,16 +100,18 @@ def stock_row(snap: AgentSnapshot, asset_id: int, prompt_version: str) -> dict:
 EVENTS_SQL = """
 INSERT INTO analytics.agent_event_features (
   asset_id, as_of, window_hours, taxonomy_version, events, new_events, accepted_events,
-  claims, claims_supported, claims_contradicted, claims_not_found, class_counts)
+  claims, claims_supported, claims_contradicted, claims_not_found, claims_unverified,
+  class_counts)
 VALUES (%(asset_id)s, %(as_of)s, %(window_hours)s, %(taxonomy_version)s, %(events)s,
         %(new_events)s, %(accepted_events)s, %(claims)s, %(claims_supported)s,
-        %(claims_contradicted)s, %(claims_not_found)s, %(class_counts)s)
+        %(claims_contradicted)s, %(claims_not_found)s, %(claims_unverified)s, %(class_counts)s)
 ON CONFLICT (asset_id, as_of, window_hours, taxonomy_version)
 DO UPDATE SET events = EXCLUDED.events, new_events = EXCLUDED.new_events,
   accepted_events = EXCLUDED.accepted_events, claims = EXCLUDED.claims,
   claims_supported = EXCLUDED.claims_supported,
   claims_contradicted = EXCLUDED.claims_contradicted,
-  claims_not_found = EXCLUDED.claims_not_found, class_counts = EXCLUDED.class_counts,
+  claims_not_found = EXCLUDED.claims_not_found,
+  claims_unverified = EXCLUDED.claims_unverified, class_counts = EXCLUDED.class_counts,
   loaded_at = now()
 """
 
@@ -154,6 +156,7 @@ def load(conn, stocks: list[tuple[AgentSnapshot, str]], macro: list[tuple[MacroS
                 cur.execute(EVENTS_SQL, {k: e[k] for k in (
                     "as_of", "window_hours", "events", "new_events", "accepted_events", "claims",
                     "claims_supported", "claims_contradicted", "claims_not_found")} | {
+                    "claims_unverified": e.get("claims_unverified", 0),
                     "asset_id": assets[e["symbol"]], "taxonomy_version": taxonomy_version or "?",
                     "class_counts": json.dumps(e["class_counts"], sort_keys=True)})
     return {"macro_snapshots": len(macro), "stock_snapshots": 0 if macro_only else len(stocks),

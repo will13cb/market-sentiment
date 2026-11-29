@@ -67,6 +67,10 @@ def check_verdicts(verdicts, record: EventRecord, tools: ArchiveTools) -> list[s
     if sorted(v.claim_index for v in verdicts) != list(range(len(record.claims))):
         problems.append("give exactly one verdict per claim")
     for v in verdicts:
+        if v.verdict == "unverified":
+            problems.append(f"verdict {v.claim_index}: 'unverified' is not yours to give; "
+                            "say supported, contradicted or not_found")
+            continue
         if v.verdict == "not_found":
             continue
         if not v.document_id or not tools.is_official(v.document_id) \
@@ -119,7 +123,9 @@ def verifier_brief(symbol, record: EventRecord, official: list[dict] | None = No
     return (
         f"You are a verifier. Check each claim about {symbol} against official sources: SEC "
         "filings and earnings-call transcripts (source_type filing or transcript). Search, read "
-        "and compare, then call finish with one verdict per claim: supported (an official "
+        "For each claim, call find with its number (e.g. \"114.5\") and compare the sentences; "
+        "read a whole document only if a sentence is ambiguous. Then call finish with one "
+        "verdict per claim: supported (an official "
         "source states the same value), contradicted (it states a different value for the "
         "same metric and the same period: a full-year figure does not contradict a quarterly "
         "one) or not_found, citing an official document other than the claim's own source "
@@ -137,7 +143,8 @@ def critic_prompt(symbol, record: EventRecord, verdicts, evidence: dict[str, str
         "evidence. Accept only if every summary sentence is supported by its quote and "
         "document, the class fits, no key fact is missing, and every verdict holds: a "
         "'contradicted' verdict must compare the same metric for the same period (a full-year "
-        "number does not contradict a quarterly one). 'not_found' is a valid verdict: most "
+        "number does not contradict a quarterly one). 'unverified' means the check did not "
+        "run: never dispute it. 'not_found' is a valid verdict: most "
         "price moves, targets and opinions are not in official documents. Problems: unsupported, wrong_citation, "
         "misclassified, missing_key_fact, duplicate, bad_verdict (target \"claim\", index = "
         "claim_index). Return one JSON object "
@@ -159,6 +166,7 @@ class StoryState(TypedDict, total=False):
     verdicts: list
     review: Review
     rounds: int
+    verification: str
     outcome: str
     error: str
 
@@ -200,12 +208,13 @@ def build_story_graph(model, documents, taxonomy, window_hours: int = 168):
             out, _ = loop.run(model, "verifier", brief,
                               VerifierOutput, tools,
                               check=lambda o: _raise_if(check_verdicts(o.verdicts, record, tools)),
-                              finish_description="Submit one verdict per claim.")
-            verdicts = out.verdicts
-        except ValueError:
-            verdicts = [Verdict(claim_index=n, verdict="not_found")
+                              finish_description="Submit one verdict per claim.", find=True)
+            verdicts, verification = out.verdicts, "complete"
+        except ValueError:  # didn't finish: say so, don't pretend nothing was found
+            verdicts = [Verdict(claim_index=n, verdict="unverified")
                         for n in range(len(record.claims))]
-        return {"verdicts": verdicts}
+            verification = "incomplete"
+        return {"verdicts": verdicts, "verification": verification}
 
     def critic(state: StoryState):
         record = state["record"]
@@ -278,6 +287,7 @@ def build_workflow(model, documents, taxonomy, window_hours: int = 168):
             "verdicts": [v.model_dump() for v in out.get("verdicts", [])],
             "review": review.model_dump() if review else None,
             "revisions": out.get("rounds", 0), "accepted": accepted,
+            "verification": out.get("verification"),
             "error": out.get("error"),
         }]}
 
@@ -337,6 +347,7 @@ def features(registry: dict, symbol: str, as_of: datetime, window_hours: int) ->
         "claims_supported": verdicts.count("supported"),
         "claims_contradicted": verdicts.count("contradicted"),
         "claims_not_found": verdicts.count("not_found"),
+        "claims_unverified": verdicts.count("unverified"),
     }
 
 

@@ -98,7 +98,9 @@ class Scripted:
         return Review(verdict="accept", issues=[])
 
     def act(self, task, messages, tools):
-        assert [t["toolSpec"]["name"] for t in tools] == ["search", "read", "finish"]
+        names = [t["toolSpec"]["name"] for t in tools]
+        assert names == (["find", "search", "read", "finish"] if task == "agent:verifier"
+                         else ["search", "read", "finish"])
         results = [b["toolResult"] for m in messages if m["role"] == "user"
                    for b in m["content"] if "toolResult" in b]
         self.rejections += [r["content"][0]["json"]["error"] for r in results
@@ -232,3 +234,41 @@ def test_verifier_sees_official_documents_of_any_age_but_news_only_in_the_window
     assert "n0" not in verifier.docs and "n2" not in verifier.docs  # old news, future news
     listing = verifier.official_listing()
     assert [x["document_id"] for x in listing] == ["sec:1:ex-99-1", "sec:0:ex-99-1"]  # newest first
+
+
+def test_find_returns_quotable_official_sentences_and_counts_them_as_read():
+    t = ArchiveTools(DOCS, "AAPL", AS_OF)
+    hits = t.find("114.5")
+    assert [h["document_id"] for h in hits] == ["sec:1:ex-99-1"]  # official only, not news
+    assert "$114.5 billion" in hits[0]["sentence"] and "sec:1:ex-99-1" in t.read_ids
+    from market_sentiment.llm import quote_in_text
+    assert quote_in_text(hits[0]["sentence"], t.text("sec:1:ex-99-1"))
+    assert t.find("quarterly revenue")[0]["document_id"] == "sec:1:ex-99-1"
+    assert t.find("999.9") == []
+
+
+def test_a_verifier_that_does_not_finish_gives_unverified_not_not_found():
+    class Loops(Scripted):
+        def act(self, task, messages, tools):
+            if task == "agent:verifier":
+                assert tools[0]["toolSpec"]["name"] == "find"
+                return {"id": f"v{len(messages)}", "name": "search", "input": {"query": "x"}}
+            return super().act(task, messages, tools)
+
+        def ask(self, task, prompt, schema, check=None):
+            assert "never dispute it" in prompt
+            return Review(verdict="accept", issues=[])
+
+    out = workflow.build_workflow(Loops(), DOCS, TAXONOMY).invoke(
+        {"symbol": "AAPL", "as_of": AS_OF,
+         "stories": [{"story_id": "s1", "document_ids": ["n1", "sec:1:ex-99-1"]}]})
+    [r] = out["results"]
+    assert r["verification"] == "incomplete"
+    assert {v["verdict"] for v in r["verdicts"]} == {"unverified"}
+    registry = {}
+    workflow.update_registry(registry, "AAPL", AS_OF, out["results"], "tax-1")
+    f = workflow.features(registry, "AAPL", AS_OF, 168)
+    assert f["claims_unverified"] == 1 and f["claims_not_found"] == 0
+    t = tools()
+    rejected = workflow.check_verdicts([Verdict(claim_index=0, verdict="unverified")], record(), t)
+    assert "not yours to give" in rejected[0]

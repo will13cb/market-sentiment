@@ -71,6 +71,31 @@ class ArchiveTools:
         d = self.docs.get(document_id)
         return None if d is None else rules.agent_text(d.text)
 
+    FIND_LIMIT = 8  # sentences per find call (the owner's choice), newest documents first
+
+    def find(self, text: str) -> list[dict]:
+        """Sentences in official documents (filings, call transcripts, as visible to these
+        tools) that contain `text`. A number matches its written forms ("114.5" finds
+        "$114.5 billion"). Each hit is quotable as is, and its document counts as read."""
+        query = " ".join(str(text).split())
+        numbers = numbers_in(query) if re.fullmatch(r"[\s$\d.,%]+[a-zA-Z%]*", query) else []
+        hits = []
+        for doc_id, d in sorted(self.docs.items(),
+                                key=lambda kv: (rules.available_at(kv[1]), kv[0]), reverse=True):
+            if d.source_type not in {"filing", "transcript"}:
+                continue
+            for sentence in re.split(r"(?<=[.!?])\s+", " ".join(rules.agent_text(d.text).split())):
+                found = (any(value_in(n, sentence) for n in numbers) if numbers
+                         else query.lower() in sentence.lower())
+                if found:
+                    hits.append({"document_id": doc_id, "source": d.source,
+                                 "available_at": rules.available_at(d).date().isoformat(),
+                                 "sentence": sentence[:300]})
+                    self.read_ids.add(doc_id)
+                    if len(hits) == self.FIND_LIMIT:
+                        return hits
+        return hits
+
     def official_listing(self) -> list[dict]:
         """Every official document the tools can see (filings and call transcripts up to the
         cutoff), newest first, with its id, source and availability date."""

@@ -130,7 +130,7 @@ def test_read_runs_takes_the_prompt_version_from_the_run(tmp_path):
 def test_event_features_join_their_asset(conn):
     row = {"symbol": "AAPL", "as_of": AS_OF.isoformat(), "window_hours": 168, "events": 3,
            "new_events": 1, "accepted_events": 2, "claims": 4, "claims_supported": 3,
-           "claims_contradicted": 1, "claims_not_found": 0,
+           "claims_contradicted": 1, "claims_not_found": 0, "claims_unverified": 0,
            "class_counts": {"earnings_results": 2, "analyst_action": 1}}
     edmp.load(conn, [(stock("AAPL"), "agents-v4")], [(macro(), "agents-v4")], events=[row],
               taxonomy_version="tax-1")

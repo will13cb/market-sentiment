@@ -48,8 +48,18 @@ def explain(exc: Exception) -> str:
     return str(exc)[:600]
 
 
-def tool_specs(finish_schema: type[BaseModel], finish_description: str) -> list[dict]:
-    return [
+FIND_SPEC = {"toolSpec": {"name": "find", "description":
+             "Find sentences in official documents (SEC filings, earnings-call transcripts, "
+             "any age up to the cutoff) that contain a number or phrase, e.g. \"114.5\" or "
+             "\"gross margin\". Returns up to 8 sentences with document ids, newest first; "
+             "each sentence can be quoted as is.",
+             "inputSchema": {"json": {"type": "object", "properties": {
+                 "text": {"type": "string"}}, "required": ["text"]}}}}
+
+
+def tool_specs(finish_schema: type[BaseModel], finish_description: str,
+               find: bool = False) -> list[dict]:
+    return ([FIND_SPEC] if find else []) + [
         {"toolSpec": {"name": "search", "description":
                       "Search the archive for documents about the stock available at the "
                       "cutoff. Returns ids, source, time and a snippet.",
@@ -65,9 +75,9 @@ def tool_specs(finish_schema: type[BaseModel], finish_description: str) -> list[
 
 def run(model, task: str, brief: str, finish_schema: type[BaseModel], tools,
         check: Callable[[BaseModel], None] | None = None, max_steps: int = 12,
-        finish_description: str = "Submit your final answer.") -> tuple:
+        finish_description: str = "Submit your final answer.", find: bool = False) -> tuple:
     """Returns (validated finish input, number of turns)."""
-    specs = tool_specs(finish_schema, finish_description)
+    specs = tool_specs(finish_schema, finish_description, find)
     messages: list[dict] = [{"role": "user", "content": [{"text": brief}]}]
     for step in range(max_steps):
         with trace.context(stage=f"agent:{task}", step=step):
@@ -80,7 +90,9 @@ def run(model, task: str, brief: str, finish_schema: type[BaseModel], tools,
         messages.append({"role": "assistant", "content": [{"toolUse": {
             "toolUseId": call["id"], "name": call["name"], "input": call["input"]}}]})
         status, result = "success", None
-        if call["name"] == "search":
+        if call["name"] == "find" and find:
+            result = {"results": tools.find(str(call["input"].get("text", "")))}
+        elif call["name"] == "search":
             result = {"results": tools.search(str(call["input"].get("query", "")))}
         elif call["name"] == "read":
             result = tools.read(str(call["input"].get("document_id", "")))
