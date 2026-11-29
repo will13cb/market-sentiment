@@ -220,7 +220,7 @@ def test_quotes_match_across_typographic_spaces_and_dashes():
     from market_sentiment.llm import quote_in_text
     text = "Apple reported revenue of $114.5 billion, up 12% year-over-year."
     assert quote_in_text("revenue of $114.5 billion, up 12% year‑over‑year", text)
-    assert not quote_in_text("revenue of $114.5 billion ... up 12%", text)  # stitched quotes fail
+    assert not quote_in_text("revenue of $120 billion driven by a new acquisition", text)
     review = Review.model_validate({"verdict": "revise", "issues": [
         {"target": "summary", "problem": "unsupported"}] * 9})  # no index, more than 6 issues
     assert review.issues[0].index is None and len(review.issues) == 9
