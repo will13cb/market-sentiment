@@ -49,6 +49,27 @@ EDMP_DATABASE_URL=postgresql://… market-sentiment-load-edmp --run-dir data/run
 `--no-stocks` loads the Fed and ETF rows only, for an EDMP without the stocks as assets. Add
 the stocks to EDMP (`edmp_patch/assets_stocks.csv`) to load the per-stock and event features too.
 
+## Loaded into a real EDMP (2026-11-29)
+
+EDMP was built from `will13cb/edmp_engine` (`make training_dataset`, prices since 2018:
+33,270 training rows, 15 ETFs), then `poc-v2` was loaded with `--no-stocks`: 20 Fed
+snapshots and 294 ETF rows. In `v_training_dataset_with_etf_sentiment`, since June 2026
+(125 trading days per ETF):
+
+| ETF | Days with Fed features | Days with ETF tone | Mean coverage share |
+| --- | --- | --- | --- |
+| SPY | 50 | 58 | 0.23 |
+| QQQ | 50 | 44 | 0.23 |
+| XLK | 50 | 33 | 0.23 |
+| XLE | 50 | 20 | 0.28 |
+| XLF | 50 | 15 | 0.21 |
+| XLV | 50 | 15 | 0.21 |
+| other 9 | 50 | 0 | — |
+
+Coverage is low because the corpus collects each stock only around its own earnings
+window, so on most days one of XLK's three stocks has news in the window. More years of
+continuous collection fix this, not the rollup.
+
 ## Backtest: later
 
 The scored corpus covers 49 cutoffs from June to November 2026 (two earnings seasons, four
