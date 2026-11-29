@@ -1,10 +1,20 @@
 # Roadmap
 
-**Living plan, written 2026-11-28, last updated the same day (proof-of-concept stage).** What to do next, in order, and why. Update it as phases
+**Living plan, written 2026-11-28, last updated 2026-11-29 (proof-of-concept stage).** What to do next, in order, and why. Update it as phases
 finish; record the decisions it leads to in [decisions/](decisions/README.md). The current
 system is described in [design.md](design.md).
 
 ## Where we are
+
+**2026-11-29: simplified to the core path.** The measurement workflow feeds EDMP: the Fed
+features on all 15 ETFs and an equal-weighted ETF rollup of the stock features, loaded into
+a real EDMP build ([edmp-inputs.md](edmp-inputs.md)). A label check against Claude Opus 4.5,
+adjudicated by the owner, shows which labels are usable ([label-check.md](label-check.md));
+it also found 28 filings stored as the EDGAR viewer's placeholder page, now re-collected and
+rescored. The event agents (ADR 0022) are frozen as built. **Next:**
+1. Fix the two unreliable labels: management guidance and Q&A skepticism (prompts).
+2. Collect continuously, then over more years, so the EDMP backtest has data.
+3. The backtest in EDMP, with the sentiment view as an opt-in feature set.
 
 **Current stage: the proof of concept is done; acting on the external audit.** The goal
 is to show a well-designed multi-agent workflow on real multi-source text, not to find

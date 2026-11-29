@@ -7,28 +7,32 @@ itself is in [design.md](design.md).
 ```mermaid
 flowchart LR
     subgraph built["Built"]
-        contract["Part 1: Input contract<br/>documents + known events"]
-        agents["Part 2: Agent subgraphs<br/>news, filing, social"]
         ingest["Part 6: Real data collection<br/>EDGAR, Fed, news, transcripts, Reddit"]
-        analytics["Part 3: Deterministic analytics<br/>stories, gap, change, coverage"]
+        contract["Part 1: Input contract<br/>documents + known events"]
+        agents["Part 2: Measurement subgraphs<br/>news, filing, social, transcript, Fed"]
+        analytics["Part 3: Deterministic analytics<br/>stories, gaps, change, coverage"]
         store["Part 4: SQLite store<br/>cache, spend, history"]
         tooling["Part 5: Quality tooling<br/>tests, CI, docs check, hook"]
+        events["Part 11: Event agents<br/>tool use, verifier, critic loop"]
+        edmp["Part 9: EDMP connection<br/>Fed + ETF rollup loaded"]
+        check["Part 7: Label check<br/>Opus 4.5 + owner's verdicts"]
     end
     subgraph planned["Planned"]
-        labels["Part 7: Hand-labelled<br/>evaluation set"]
-        weigh["Part 8: Weighing harness"]
-        edmp["Part 9: EDMP integration"]
-        etf["Part 10: ETFs and macro"]
+        more["More years of data<br/>(continuous collection)"]
+        weigh["Part 8: Weighing harness<br/>and EDMP backtest"]
+        etf["Part 10: Proper ETF rollup<br/>point-in-time holdings"]
     end
     research["Separate: research on<br/>confabulation in agent memory"]
 
-    contract --> agents --> analytics
+    ingest --> contract --> agents --> analytics
     store -.-> agents
     store -.-> analytics
-    ingest --> contract
-    labels --> agents
-    analytics --> edmp --> weigh
-    analytics --> etf
+    analytics --> events
+    analytics & events --> edmp
+    check -. "accuracy per field" .-> agents
+    more --> weigh
+    edmp --> weigh
+    edmp --> etf
     research -. "motivates precautions,<br/>not evidence" .-> agents
 ```
 
@@ -36,23 +40,23 @@ flowchart LR
 
 | # | Part | What it does | Where |
 | --- | --- | --- | --- |
-| 1 | **Input contract** | One JSON document per line with two timestamps, `source_type`, explicit `symbols`, optional `event_ids` and `engagement`; known events for coverage. Strict validation. Scope: individual US stocks. | [inputs.md](inputs.md), [data-sources.md](data-sources.md), README "Input contract" |
-| 2 | **Agent subgraphs** | One LangGraph subgraph per source type. Feature specialists (event, fact, crowd, relevance, integrity) run in parallel on GPT-OSS-120B and return closed labels plus checked quotes. A grouping agent sorts each stock's documents into stories. Groupings, relations and the snapshot reading are asked in both orders. | [design.md](design.md), [orchestration.md](orchestration.md), `graph.py`, `prompts.py`, `llm.py` |
-| 3 | **Deterministic analytics** | Tone, credibility, flag rules, hard links and merging the two grouping answers, per-symbol features, fact-vs-perception gap, change over time, coverage (known events, capture–recapture, source breadth) and the sufficiency flag. All rules versioned. | [design.md, sections 5–7](design.md#5-deterministic-rules-rulespy-rules-5), `rules.py`, `analytics.py` |
+| 1 | **Input contract** | One JSON document per line with two timestamps, `source_type`, explicit `symbols`, optional `event_ids` and `engagement`; known events for coverage. Strict validation. A later copy of a document ID supersedes the earlier one (append-only corrections). | [inputs.md](inputs.md), [data-sources.md](data-sources.md), README "Input contract" |
+| 2 | **Measurement subgraphs** | One LangGraph subgraph per source: news, news summaries, filings, social, call prepared remarks, call Q&A, and the Fed (stance, focus, guidance; a macro snapshot). Feature specialists run in parallel on GPT-OSS-120B and return closed labels plus checked quotes. A grouping agent sorts each stock's documents into stories. Order-sensitive questions are asked in both orders. | [design.md](design.md), [orchestration.md](orchestration.md), `graph.py`, `prompts.py`, `llm.py` |
+| 3 | **Deterministic analytics** | Story- and source-weighted tone, within-source gaps, fact-vs-perception gap, change over time, coverage (known events, capture–recapture, source breadth, vendor counts) and the sufficiency flag. All rules versioned. | [design.md, sections 5–7](design.md#5-deterministic-rules-rulespy-rules-5), `rules.py`, `analytics.py` |
 | 4 | **SQLite store** | LLM answer cache (free, repeatable reruns), spend ledger with the $25 cap, snapshot history for multi-date backfill. | [ADR 0004](decisions/0004-sqlite-store.md), `store.py` |
-| 5 | **Quality tooling** | Offline test suite (stub model and fake Bedrock client), GitHub Actions, and `scripts/check_docs.py` in CI and as a Claude Code hook. Repeated samples with agreement scores, order-effect vs noise checks, and quarantine. | README "Validate", `.claude/settings.json`, [design.md, section 8](design.md#8-models-samples-cost-and-storage) |
-| 6 | **Real data collection and archive** | Ingestion only, separate from scoring: EDGAR 8-K (live and backfill), Fed statements, press conferences and minutes, Finnhub news with full text, Motley Fool transcripts, Reddit via Arctic Shift. Public text on the `archive` branch, licensed text in private S3. | [data-provenance.md](data-provenance.md), [design.md, section 9](design.md#9-real-data-collection), `collect/` |
-| 7a | **Evaluation tooling** | Labelling guide, stratified sampler, agreement report. The labels themselves are still to come. | `eval/README.md`, `scripts/` |
+| 5 | **Quality tooling** | Offline test suite (stub model and fake Bedrock client), GitHub Actions, `scripts/check_docs.py` in CI and as a hook, local traces, repeated samples with agreement scores, order checks, quarantine. | README "Validate", `.claude/settings.json`, [design.md, section 8](design.md#8-models-samples-cost-and-storage) |
+| 6 | **Real data collection and archive** | Ingestion only, separate from scoring: EDGAR 8-K (live and backfill; `edgar-refetch` repairs viewer placeholders), Fed text, Finnhub news with full text, earnings-call transcripts, Reddit via Arctic Shift. Public text on the `archive` branch, licensed text in private S3. | [data-provenance.md](data-provenance.md), [design.md, section 9](design.md#9-real-data-collection), `collect/` |
+| 7 | **Label check** | A stronger model (Claude Opus 4.5) relabels a 60-pair sample with the same prompts; the owner judges the disagreements. Direction, stance, claim status and Fed stance are usable; management guidance and Q&A skepticism are not yet. Labelling guide, sampler and agreement report for more hand labels. | [label-check.md](label-check.md), `scripts/label_check.py`, `eval/README.md` |
+| 9 | **EDMP connection** | Tables, opt-in views, a loader that never creates assets, and an equal-weighted ETF rollup (XLK, XLE, XLF, XLV, QQQ, SPY). Loaded into a real EDMP build: the Fed features on all 15 ETFs, ETF tone on six. | [edmp-inputs.md](edmp-inputs.md), [ADR 0017](decisions/0017-edmp-connection.md), `edmp.py`, `etf.py`, `sql/` |
+| 11 | **Event agents** | Tool-using agents on top of a scoring run: an analyst researches and classifies a story against a taxonomy, a verifier checks its numbers against filings and transcripts, a critic sends it back (at most twice); a steward proposes taxonomy changes that only a person can approve. | [ADR 0022](decisions/0022-event-intelligence-agent-layer.md), `agents/` |
 
 ## Planned
 
 | # | Part | What it adds | Where |
 | --- | --- | --- | --- |
-| 2b | **Fed and transcript subgraphs** | Agents for FOMC text (stance, focus, guidance; a macro snapshot) and earnings calls (management tone, Q&A pressure). Their documents are collected already. | [roadmap.md, P2](roadmap.md#proof-of-concept-stage-now) |
-| 7 | **Hand-labelled evaluation set** | 100–200 labelled measurements (tooling built, see 7a), to measure per-field agreement of GPT-OSS-120B against Claude Haiku 4.5 and to tune prompts without touching returns. | [weighing.md, section 7](weighing.md#7-two-feedback-loops-kept-separate) |
-| 8 | **Weighing harness** | Decides how much each feature matters, using a model trained on point-in-time features in a nested walk-forward loop, with a lockbox, a trial log and fixed baselines. Probably lives in an upgraded EDMP. | [weighing.md](weighing.md) |
-| 9 | **EDMP for real use** | The PoC connection is built (tables, opt-in view, loader). Real use waits for validated features, and for the stocks to be added to EDMP's universe. | [ADR 0017](decisions/0017-edmp-connection.md), `edmp.py`, `sql/` |
-| 10 | **ETFs and macro** | ETF snapshots from constituents using point-in-time holdings and clusters. Macro sentiment beyond the Fed subgraph (2b) as a separate feature family. | [later-etfs-and-macro.md](later-etfs-and-macro.md) |
+| — | **More years of data** | Continuous collection over years, so the EDMP backtest has rows to learn from (now 49 cutoffs over five months). | [roadmap.md](roadmap.md) |
+| 8 | **Weighing harness and backtest** | How much each feature matters, in EDMP's walk-forward loop with a lockbox, a trial log and fixed baselines. | [weighing.md](weighing.md) |
+| 10 | **Proper ETF rollup** | Point-in-time holdings and weights instead of the fixed equal-weighted map; clusters; macro beyond the Fed. | [later-etfs-and-macro.md](later-etfs-and-macro.md) |
 
 ## Separate: the confabulation research
 

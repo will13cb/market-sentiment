@@ -67,6 +67,30 @@ predicts returns ([weighing.md](weighing.md)).
 
 ## 3. Architecture
 
+**The system.** Ingestion, measurement, the event agents and the EDMP load are separate
+programs joined by files: each can be rerun alone, and only the measurement workflow and
+the event agents call an LLM.
+
+| Program | Does | Reads | Writes |
+| --- | --- | --- | --- |
+| `market-sentiment-collect` | Fetches documents, no LLM | SEC, Fed, Finnhub, transcripts, Reddit | `archive` branch (public), private S3 (licensed) |
+| `market-sentiment-archive pull` | Brings the archive here; the latest copy of a document ID wins | both archives | `data/archive/` |
+| `market-sentiment` | **Measurement workflow** (below): fixed graph, no tools | documents, known events | measurements, stories, snapshots per cutoff |
+| `market-sentiment-events` | **Event agents**: analyst → verifier → critic loop with tools, taxonomy steward ([ADR 0022](decisions/0022-event-intelligence-agent-layer.md)) | a scoring run, the archive | event records, registry, event features |
+| `market-sentiment-load-edmp` | Loads Fed, stock, ETF-rollup and event features ([edmp-inputs.md](edmp-inputs.md)) | a run folder | EDMP PostgreSQL tables and views |
+| `scripts/label_check.py` | Relabels a sample with a stronger model; the owner adjudicates ([label-check.md](label-check.md)) | a run, the archive | `data/eval/label_check/` |
+
+```mermaid
+flowchart LR
+    collect["collect<br/>(no LLM)"] --> archives[("archive branch +<br/>private S3")]
+    archives --> pull["archive pull"] --> wf["measurement workflow<br/>(fixed graph)"]
+    wf --> snaps["snapshots"] --> ev["event agents<br/>(tool use, critic loop)"]
+    snaps & ev --> load["load-edmp<br/>+ ETF rollup"] --> edmp[("EDMP")]
+    wf -.-> check["label check"]
+```
+
+**The measurement workflow:**
+
 ```mermaid
 flowchart TB
     input[/"documents.jsonl + events.jsonl"/] --> prepare["prepare (code)<br/>validate, deduplicate, cutoff window"]

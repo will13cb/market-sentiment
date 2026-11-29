@@ -4,8 +4,9 @@ Scope for now: **individual US-listed stocks** (for example AAPL, MSFT, NVDA).
 News about one company is easier to assign to a symbol, and easier to check, than
 macro or ETF stories. A story about "Apple's quarterly results" clearly concerns AAPL,
 whereas whether an FOMC statement is good or bad for SPY or TLT is a research
-assumption. ETFs, rates and macro come later; see
-[later-etfs-and-macro.md](later-etfs-and-macro.md).
+assumption. The Fed is measured as its own branch, and EDMP's ETFs get the Fed features plus
+a simple equal-weighted rollup of the stock features ([edmp-inputs.md](edmp-inputs.md));
+the proper treatment of ETFs and macro is in [later-etfs-and-macro.md](later-etfs-and-macro.md).
 
 | Page | What it covers |
 | --- | --- |
@@ -16,7 +17,7 @@ assumption. ETFs, rates and macro come later; see
 | [roadmap.md](roadmap.md) | **What's next:** the proof-of-concept steps (Fed and transcript subgraphs, first real-text run, EDMP, write-up), then the longer phases (label reliability, volume, EDMP, weighing) |
 | [decisions/](decisions/README.md) | Architecture Decision Records: why each design choice was made |
 | [orchestration.md](orchestration.md) | The LangGraph graph as compiled: subgraphs, fan-out, and what each node reads, writes and fails on |
-| [project-parts.md](project-parts.md) | The project's parts, what is built or planned, and how the confabulation research relates |
+| [project-parts.md](project-parts.md) | The project's parts with a drawing: what is built (measurement, event agents, EDMP connection, label check) and planned, and how the confabulation research relates |
 | [inputs.md](inputs.md) | The kinds of input that carry stock sentiment, what each one means, how it maps onto the document fields, and the timing traps |
 | [data-provenance.md](data-provenance.md) | **Where this project's data comes from:** the five sources, how each is fetched, where it is stored (public archive branch or private S3), and live vs replay timestamps |
 | [data-sources.md](data-sources.md) | The landscape of possible sources (free and paid, timestamp quality, history, licensing); what is actually used is in data-provenance.md |

@@ -6,43 +6,62 @@ cutoff time, a snapshot of many features: what happened, how factual it is, crow
 emotion, fact vs perception, change over time, and how much of the picture the analysed
 stories cover.
 
-**What "multi-agent" means here.** LangGraph orchestrates many small, stateless LLM
-specialists in a fixed graph: parallel fan-out per source and feature, then grouping,
-relation and reading steps (Anthropic's *parallelization* and *orchestrator-workers*
-patterns). The agents don't use tools, plan, or talk to each other, by design: a
-measuring instrument has to be checkable, cacheable and comparable across runs
-([ADR 0019](docs/decisions/0019-workflow-not-autonomous-agents.md)).
+**Two layers of agents.**
+- **The measurement workflow** (`market-sentiment`): LangGraph orchestrates many small,
+  stateless LLM specialists in a fixed graph: parallel fan-out per source and feature,
+  then grouping, relation and reading steps (Anthropic's *parallelization* and
+  *orchestrator-workers* patterns). These agents don't use tools or plan, by design: a
+  measuring instrument has to be checkable, cacheable and comparable across runs
+  ([ADR 0019](docs/decisions/0019-workflow-not-autonomous-agents.md)).
+- **The event agents** (`market-sentiment-events`), on top of a scoring run: tool-using
+  agents (native tool calling) that research a story in the archive, verify its numbers
+  against SEC filings and call transcripts, and revise under a critic, in a LangGraph loop
+  ([ADR 0022](docs/decisions/0022-event-intelligence-agent-layer.md)).
 
-Current scope: **individual US stocks**, and a **proof of concept** on a small real corpus
-(10 large caps, 2 earnings seasons, 4 FOMC meetings) that shows the agent system end to
-end. It is not an alpha claim. Separate collectors ingest SEC filings, Fed text, news,
-earnings-call transcripts and Reddit ([docs/data-provenance.md](docs/data-provenance.md)).
-The features are destined for [EDMP Engine](https://github.com/will13cb/edmp_engine): a PoC
-connection is planned ([roadmap](docs/roadmap.md#proof-of-concept-stage-now)); production
-integration waits for validated features ([ADR 0006](docs/decisions/0006-defer-edmp-integration.md)).
+In both, **LLMs label, code decides**: closed labels, quotes checked against the text,
+and code checks an agent can't talk its way past.
+
+Current scope: **individual US stocks** plus the Fed, as a **proof of concept** on a small
+real corpus (10 large caps, 2 earnings seasons, 4 FOMC meetings). It shows the agent
+system end to end; it is not an alpha claim. The features load into
+[EDMP Engine](https://github.com/will13cb/edmp_engine), whose 15 ETFs get the Fed features
+and an ETF rollup of the stock features ([docs/edmp-inputs.md](docs/edmp-inputs.md)); the
+backtest waits for more years of data.
+
+```mermaid
+flowchart LR
+    subgraph collect["Ingestion: market-sentiment-collect (no LLM)"]
+        sec["SEC EDGAR<br/>8-K + EX-99"]
+        fedsrc["Fed: statements,<br/>press conferences, minutes"]
+        news["Finnhub news"]
+        calls["Earnings-call<br/>transcripts"]
+        reddit["Reddit (optional)"]
+    end
+    sec & fedsrc --> pub[("archive branch<br/>public text")]
+    news & calls & reddit --> s3[("private S3<br/>licensed text")]
+    pub & s3 --> pull["archive pull<br/>latest copy per document"]
+    pull --> wf["Measurement workflow (LangGraph)<br/>7 subgraphs of feature specialists,<br/>grouping, relations, reading"]
+    store[("SQLite: answer cache,<br/>spend cap, history")] -.-> wf
+    wf --> snaps["Snapshots per stock<br/>and for the Fed, per cutoff"]
+    snaps --> ev["Event agents (tool use)<br/>analyst, verifier, critic loop;<br/>taxonomy steward + human approval"]
+    snaps & ev --> load["market-sentiment-load-edmp<br/>+ ETF rollup (etf_map.json)"]
+    load --> edmp[("EDMP PostgreSQL<br/>v_training_dataset_with_etf_sentiment")]
+    wf -. "sample" .-> check["Label check<br/>Opus 4.5 + owner's verdicts"]
+```
+
+Inside the measurement workflow, node by node: [docs/design.md, section 3](docs/design.md#3-architecture)
+and [docs/orchestration.md](docs/orchestration.md).
 
 - **Design:** [docs/design.md](docs/design.md), the living design document, with
   [decision records](docs/decisions/README.md)
-- **Graph diagrams:** [docs/orchestration.md](docs/orchestration.md)
 - **One real example through every step:** [docs/pipeline-walkthrough.md](docs/pipeline-walkthrough.md)
 - **Proof-of-concept results:** [docs/poc-report.md](docs/poc-report.md)
+- **What goes into EDMP:** [docs/edmp-inputs.md](docs/edmp-inputs.md)
+- **Are the labels right:** [docs/label-check.md](docs/label-check.md) (a stronger model and the owner's verdicts)
 - **Experiment, how much text do agents need:** [docs/context-sensitivity.md](docs/context-sensitivity.md)
 - **Where the data comes from:** [docs/data-provenance.md](docs/data-provenance.md)
 - **What's next:** [docs/roadmap.md](docs/roadmap.md)
 - **All docs:** [docs/README.md](docs/README.md)
-
-```mermaid
-flowchart LR
-    A[Documents + known events] --> B[prepare]
-    B --> C[news / filing / social / transcript subgraphs<br/>feature specialists in parallel]
-    B --> M[fed subgraph<br/>macro branch]
-    M --> E
-    C --> D[grouping agent: stories,<br/>then relations]
-    D --> E[snapshots: features, fact vs perception,<br/>change over time, coverage]
-    E --> F[reading agent]
-    F --> G[JSONL outputs]
-    H[(SQLite: cache, spend, history)] -.-> C & E
-```
 
 ## Run offline (no API key)
 
@@ -280,6 +299,9 @@ date (`v_training_dataset_with_sentiment` and `_with_events` are the narrower vi
 
 ## Evaluate against hand labels
 
+`scripts/label_check.py` relabels a stratified sample with a stronger model (Claude Opus
+4.5, same prompts), writes a sheet of the disagreements with the text both models read,
+and turns the owner's verdicts into accuracy per field ([docs/label-check.md](docs/label-check.md)).
 [eval/README.md](eval/README.md) has the labelling guide.
 `scripts/sample_eval_set.py` draws a stratified sample to label, and
 `scripts/agreement_report.py` compares a run with the labels: per-field accuracy,
