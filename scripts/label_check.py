@@ -2,6 +2,7 @@
 
     python scripts/label_check.py run --runs data/runs/poc-v2 [--per-stratum 10]
     python scripts/label_check.py report
+    python scripts/label_check.py sheet     # the owner's sheet, with the text read
 
 The workflow's labels (GPT-OSS-120B, majority of 3 samples) are read from a run's
 measurements, at no cost. A stronger model (Claude Opus 4.5 on Bedrock) relabels the same
@@ -196,6 +197,71 @@ def report(args) -> None:
     print(json.dumps(metrics, indent=1))
 
 
+SHEET_FIELDS = ("event.direction", "policy_stance.stance", "relevance.stance",
+                "management.guidance", "qa_pressure.skepticism", "fact.claim_status")
+
+
+def _around(text: str, quote: str | None, width: int = 400) -> str | None:
+    if not quote:
+        return None
+    from market_sentiment.llm import _normalise
+    at = _normalise(text).lower().find(_normalise(quote).lower()[:60])
+    if at < 0:
+        return None
+    start = max(0, at - width // 2)
+    return ("…" if start else "") + text[start:start + width + len(quote)] + "…"
+
+
+def sheet(args) -> None:
+    """The owner's sheet: the disagreements on the fields that feed EDMP features, each with
+    the text both models read (all of it when short, else the passage around each quote)."""
+    from market_sentiment import rules
+
+    docs = {}
+    for path in DOCUMENTS:
+        for line in path.read_text().splitlines():
+            if line.strip():
+                d = Document.model_validate_json(line)
+                docs[d.document_id] = d
+    rows = [json.loads(x) for x in (OUT / "labels.jsonl").read_text().splitlines() if x]
+    _, disagreements = compare(rows)
+    picked = sorted((d for d in disagreements if d["field"] in SHEET_FIELDS),
+                    key=lambda d: (SHEET_FIELDS.index(d["field"]), d["document_id"]))
+    lines = ["# Label check: your verdicts", "",
+             "The workflow (GPT-OSS-120B, majority of 3 samples) vs Claude Opus 4.5 (same "
+             "prompts, 1 sample), on the fields that feed EDMP features. Under each item is "
+             "the text both models read. Reply in chat with `1 W, 2 O, …`: **W** workflow "
+             "right, **O** Opus right, **B** both acceptable, **N** neither.", ""]
+    field = None
+    for n, d in enumerate(picked, 1):
+        if d["field"] != field:
+            field = d["field"]
+            lines += [f"## {field}", ""]
+        doc = docs.get(d["document_id"])
+        text = rules.agent_text(doc.text) if doc else ""
+        share = d["workflow_self_agreement"]
+        lines += [f"### {n}. {d['document_id']} ({d['symbol']})", "",
+                  f"- **Workflow:** {d['workflow']}"
+                  + ("" if share is None else f" ({share:.0%} of its samples)"),
+                  f"- **Opus:** {d['reference']}"]
+        if doc:
+            lines.append(f"- {doc.source}, {doc.source_type}, published "
+                         f"{doc.published_at:%Y-%m-%d %H:%M} UTC, {len(text):,} characters")
+            if doc.text_kind == "summary":
+                lines.append("- *Summary only: feeds event and relevance, not tone (ADR 0020).*")
+        lines.append("")
+        if len(text) <= 600:
+            lines += ["> " + " ".join(text.split()), ""]
+        else:
+            for who, key in (("Workflow", "workflow_quote"), ("Opus", "reference_quote")):
+                passage = _around(text, d[key])
+                lines += [f"**{who} quoted:** \"{d[key] or '—'}\"", ""]
+                if passage:
+                    lines += ["> " + " ".join(passage.split()), ""]
+    (OUT / "to_validate.md").write_text("\n".join(lines) + "\n")
+    print(f"{len(picked)} items -> {OUT / 'to_validate.md'}", file=sys.stderr)
+
+
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description="Label check against a stronger model")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -206,8 +272,9 @@ def main(argv=None) -> None:
     r.add_argument("--budget-usd", type=float, default=25.0)
     r.add_argument("--store", type=Path, default=ROOT / "data/store.sqlite")
     sub.add_parser("report")
+    sub.add_parser("sheet")
     args = parser.parse_args(argv)
-    {"run": run, "report": report}[args.command](args)
+    {"run": run, "report": report, "sheet": sheet}[args.command](args)
 
 
 if __name__ == "__main__":
