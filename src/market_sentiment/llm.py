@@ -41,6 +41,7 @@ PRICES = {
     "openai.gpt-oss-20b-1:0": (0.07, 0.30),
     "moonshotai.kimi-k2.5": (0.60, 3.00),
     "us.anthropic.claude-haiku-4-5-20251001-v1:0": (1.00, 5.00),
+    "us.anthropic.claude-opus-4-5-20251101-v1:0": (5.00, 25.00),  # label-check reference
 }
 
 MAX_ATTEMPTS = 3

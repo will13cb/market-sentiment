@@ -54,3 +54,23 @@ def test_agreement_report_on_a_stub_run(tmp_path):
     assert "| `direction` | 3 |" in report
     assert "Document pairs compared: 3" in report
     assert "Total recorded Bedrock spend in the store: $0.0000" in report
+
+
+def test_label_check_compares_fields_and_lists_disagreements():
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location(
+        "label_check", Path(__file__).resolve().parents[1] / "scripts" / "label_check.py")
+    lc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lc)
+    rows = [{"document_id": "d1", "symbol": "AAPL", "stratum": "news_full",
+             "workflow": {"event": {"direction": "positive", "magnitude": "small", "quote": "a"}},
+             "workflow_agreement": {"event.direction": 1.0},
+             "reference": {"event": {"direction": "negative", "magnitude": "small", "quote": "b"}}}]
+    table, dis = lc.compare(rows)
+    assert table == {"event.direction": {"n": 1, "agreement": 0.0},
+                     "event.magnitude": {"n": 1, "agreement": 1.0}}
+    assert [(d["field"], d["workflow"], d["reference"], d["workflow_self_agreement"])
+            for d in dis] == [("event.direction", "positive", "negative", 1.0)]
+    assert lc.stratum({"symbol": "X", "source_type": "transcript", "text_kind": "full",
+                       "document_id": "fool:X:2026-01-01:qa-2"}) == "call_qa"
